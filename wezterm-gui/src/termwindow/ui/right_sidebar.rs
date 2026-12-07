@@ -14889,10 +14889,9 @@ impl crate::TermWindow {
                     source_key,
                     root,
                 } => {
-                    // Run git over the user's own ssh, the same way their
-                    // shell reaches the host: the panel's mux tree carries
-                    // no SFTP session to borrow, and dialling one through
-                    // the connection manager can stall on host-key checks.
+                    // A thread of its own: the promise executor used by the
+                    // tree effects never ran this task, and a blocking ssh
+                    // round trip does not belong on the paint thread anyway.
                     let Some(window) = self.window.as_ref().cloned() else {
                         continue;
                     };
@@ -14900,26 +14899,21 @@ impl crate::TermWindow {
                         .strip_prefix("client-domain:")
                         .unwrap_or(&source_key)
                         .to_string();
-                    promise::spawn::spawn(async move {
-                        let root = root.clone();
+                    std::thread::spawn(move || {
                         let quoted = root.as_str().replace('\'', "'\\''");
                         let command = format!(
                             "git -C '{quoted}' status --porcelain -z --untracked-files=all 2>/dev/null"
                         );
-                        let target = domain.clone();
-                        let ran = smol::unblock(move || {
-                            std::process::Command::new("ssh")
-                                .args([
-                                    "-o",
-                                    "BatchMode=yes",
-                                    "-o",
-                                    "ConnectTimeout=6",
-                                    &target,
-                                    &command,
-                                ])
-                                .output()
-                        })
-                        .await;
+                        let ran = std::process::Command::new("ssh")
+                            .args([
+                                "-o",
+                                "BatchMode=yes",
+                                "-o",
+                                "ConnectTimeout=6",
+                                &domain,
+                                &command,
+                            ])
+                            .output();
                         let ok = matches!(&ran, Ok(out) if out.status.success());
                         let marks = match &ran {
                             Ok(out) if ok => {
@@ -14930,16 +14924,7 @@ impl crate::TermWindow {
                             _ => Vec::new(),
                         };
                         window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
-                            if term_window
-                                .right_sidebar_remote_files
-                                .current_source_key()
-                                .as_deref()
-                                != Some(source_key.as_str())
-                                || term_window.right_sidebar_remote_files.generation
-                                    != generation
-                            {
-                                return;
-                            }
+                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "notify gen={generation} cur={} marks={}", term_window.right_sidebar_remote_files.generation, marks.len()); }
                             let event = if ok {
                                 RemoteFilesEvent::GitStatusLoaded {
                                     generation,
