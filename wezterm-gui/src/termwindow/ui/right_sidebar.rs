@@ -14731,15 +14731,11 @@ impl crate::TermWindow {
             }
             let name_color = {
                 use crate::termwindow::remote_files::GitMark;
-                if exact == Some(GitMark::Ignored) {
-                    // What .gitignore names -- file or folder -- is dimmed.
+                if exact == Some(GitMark::Ignored) && !is_dir {
+                    // VS Code dims an ignored file and nothing else: an
+                    // ignored folder -- .pytest_cache, sandbox-system -- is
+                    // drawn like any other folder.
                     git_mark_color(GitMark::Ignored)
-                } else if is_dir && row.entry.name.starts_with('.') && !is_selected
-                    && !matches!(mark, Some(GitMark::Modified) | Some(GitMark::Deleted) | Some(GitMark::Conflicted) | Some(GitMark::Added) | Some(GitMark::Renamed))
-                {
-                    // A hidden entry reads dimmer, as the dot entries do in
-                    // VS Code's tree.
-                    hidden_entry_color()
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
                     // New files read green, as they do in VS Code.
                     git_mark_color(GitMark::Untracked)
