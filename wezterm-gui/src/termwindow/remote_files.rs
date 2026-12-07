@@ -247,6 +247,18 @@ pub(crate) enum GitMark {
 }
 
 impl GitMark {
+    /// Which verdict wins when a directory holds more than one.
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            Self::Conflicted => 6,
+            Self::Deleted => 5,
+            Self::Modified => 4,
+            Self::Renamed => 3,
+            Self::Added => 2,
+            Self::Untracked => 1,
+        }
+    }
+
     pub(crate) fn letter(self) -> char {
         match self {
             Self::Modified => 'M',
@@ -2772,8 +2784,18 @@ pub(crate) enum RemoteFilesEvent {
 
 impl RemoteFilesState {
     /// git's verdict for a path, when the marks describe the tree on screen.
+    /// A directory takes the strongest verdict among what it contains, so a
+    /// folder is coloured when anything under it changed.
     pub(crate) fn git_mark(&self, path: &RemotePath) -> Option<GitMark> {
-        self.git_marks.get(path).copied()
+        if let Some(mark) = self.git_marks.get(path) {
+            return Some(*mark);
+        }
+        let prefix = format!("{}/", path.as_str().trim_end_matches('/'));
+        self.git_marks
+            .iter()
+            .filter(|(candidate, _)| candidate.as_str().starts_with(&prefix))
+            .map(|(_, mark)| *mark)
+            .max_by_key(|mark| mark.rank())
     }
 
     /// Whether the marks should be asked for again: none for this root yet,

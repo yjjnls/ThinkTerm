@@ -14714,11 +14714,14 @@ impl crate::TermWindow {
             // colour: the same reading VS Code gives a changed file.
             let mark = self
                 .right_sidebar_remote_files
-                .git_mark(&row.entry.path)
-                .filter(|_| !row.entry.is_directory());
+                .git_mark(&row.entry.path);
+            // Files carry the letter; a folder only takes the colour, as
+            // VS Code does -- its verdict is its children's, not its own.
             let label = match mark {
-                Some(mark) => format!("{} {}", row.entry.name, mark.letter()),
-                None => row.entry.name.clone(),
+                Some(mark) if !row.entry.is_directory() => {
+                    format!("{} {}", row.entry.name, mark.letter())
+                }
+                _ => row.entry.name.clone(),
             };
             self.paint_sidebar_text(
                 layers,
