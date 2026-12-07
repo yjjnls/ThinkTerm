@@ -14714,7 +14714,15 @@ impl crate::TermWindow {
                     // dimmed, as VS Code dims them.
                     None
                 } else if is_dir {
-                    Some(("●".to_string(), git_mark_color(mark)))
+                    // VS Code marks a changed folder with a neutral dot, not
+                    // one coloured by what changed.
+                    let root_row = row.entry.path == self.right_sidebar_remote_files.root.clone().unwrap_or_else(|| row.entry.path.clone());
+                    if root_row {
+                        None
+                    } else {
+                        let _ = mark;
+                        Some(("●".to_string(), muted_fg))
+                    }
                 } else {
                     Some((mark.letter().to_string(), git_mark_color(mark)))
                 }
