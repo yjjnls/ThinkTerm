@@ -9814,8 +9814,20 @@ impl crate::TermWindow {
                     .title_font_with_size(file_font_size)
                     .context("right sidebar file font")?;
                 let file_metrics = RenderMetrics::with_font_metrics(&file_font.metrics());
-                let file_icon_size = (file_metrics.cell_size.height as usize + self.ui_px(6))
-                    .clamp(self.ui_px(22), self.ui_px(28));
+                let file_icon_size = {
+                    // The row height below already follows the reader's
+                    // scale; the icon has its own base clamp here, so apply
+                    // the same multiplier or rows grow while icons do not.
+                    let base = (file_metrics.cell_size.height as usize + self.ui_px(6))
+                        .clamp(self.ui_px(22), self.ui_px(28));
+                    let scale = self.config.right_sidebar_file_scale;
+                    let scale = if scale.is_finite() {
+                        scale.clamp(0.8, 2.0)
+                    } else {
+                        1.0
+                    };
+                    ((base as f64) * scale).round() as usize
+                };
                 self.paint_files_sidebar(
                     layers,
                     &file_font,
