@@ -14868,9 +14868,10 @@ impl crate::TermWindow {
                     let Some(lease) = self.right_sidebar_remote_files_lease.as_ref() else {
                         continue;
                     };
-                    let Some(operation_lease) = lease.operation_lease() else {
-                        continue;
-                    };
+                    // No operation lease: the tree can be on screen from the
+                    // cache while the manager no longer retains the
+                    // connection, and reading git's answer is safe either
+                    // way -- a dead connection just fails the run.
                     let backend = lease.backend();
                     let Some(window) = self.window.as_ref().cloned() else {
                         continue;
@@ -14883,7 +14884,6 @@ impl crate::TermWindow {
                         let result = backend
                             .run(command, 4 * 1024 * 1024, std::time::Duration::from_secs(6))
                             .await;
-                        drop(operation_lease);
                         let ok = matches!(&result, Ok(run) if run.status == Some(0));
                         let marks = match &result {
                             Ok(run) if ok => {
