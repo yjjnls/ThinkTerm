@@ -3091,6 +3091,8 @@ enum ChromeFontArea {
     Settings,
     Home,
     RightSidebar,
+    /// The file tree's text, apart from the rest of the right sidebar.
+    RightSidebarFiles,
     Sidebar,
     TabBar,
     PaneHeader,
@@ -3156,6 +3158,7 @@ impl ChromeFontArea {
             Self::Settings => "settings-font-size-settings",
             Self::Home => "settings-font-size-home",
             Self::RightSidebar => "settings-font-size-right-sidebar",
+            Self::RightSidebarFiles => "settings-font-size-file-list",
             Self::Sidebar => "settings-font-size-workspace-sidebar",
             Self::TabBar => "settings-font-size-tab-bar",
             Self::PaneHeader => "settings-font-size-pane-header",
@@ -3167,6 +3170,7 @@ impl ChromeFontArea {
             Self::Settings => "settings-font-size-settings-description",
             Self::Home => "settings-font-size-home-description",
             Self::RightSidebar => "settings-font-size-right-sidebar-description",
+            Self::RightSidebarFiles => "settings-font-size-file-list-description",
             Self::Sidebar => "settings-font-size-workspace-sidebar-description",
             Self::TabBar => "settings-font-size-tab-bar-description",
             Self::PaneHeader => "settings-font-size-pane-header-description",
@@ -3178,6 +3182,7 @@ impl ChromeFontArea {
             Self::Settings => DEFAULT_SETTINGS_FONT_SIZE,
             Self::Home => DEFAULT_HOME_FONT_SIZE,
             Self::RightSidebar => DEFAULT_HOME_FONT_SIZE,
+            Self::RightSidebarFiles => DEFAULT_HOME_FONT_SIZE + 2.0,
             Self::Sidebar => DEFAULT_SIDEBAR_FONT_SIZE,
             Self::TabBar => DEFAULT_TAB_FONT_SIZE,
             Self::PaneHeader => DEFAULT_PANE_HEADER_FONT_SIZE,
@@ -6104,6 +6109,9 @@ impl SettingsWindow {
             ChromeFontArea::Settings => self.native_settings.chrome.settings_font_size,
             ChromeFontArea::Home => self.native_settings.chrome.home_font_size,
             ChromeFontArea::RightSidebar => self.native_settings.chrome.right_sidebar_font_size,
+            ChromeFontArea::RightSidebarFiles => {
+                self.native_settings.chrome.right_sidebar_files_font_size
+            }
             ChromeFontArea::Sidebar => self.native_settings.chrome.sidebar_font_size,
             ChromeFontArea::TabBar => self.native_settings.chrome.tab_font_size,
             ChromeFontArea::PaneHeader => self.native_settings.chrome.pane_header_font_size,
@@ -6115,6 +6123,11 @@ impl SettingsWindow {
             ChromeFontArea::RightSidebar => {
                 crate::native_settings::home_font_size(&self.native_settings)
             }
+            // The file list follows the right sidebar's size plus two
+            // points until it is given one of its own.
+            ChromeFontArea::RightSidebarFiles => {
+                crate::native_settings::right_sidebar_font_size(&self.native_settings) + 2.0
+            }
             _ => area.default_size(),
         })
     }
@@ -6125,6 +6138,9 @@ impl SettingsWindow {
             ChromeFontArea::Home => self.native_settings.chrome.home_font_size = value,
             ChromeFontArea::RightSidebar => {
                 self.native_settings.chrome.right_sidebar_font_size = value
+            }
+            ChromeFontArea::RightSidebarFiles => {
+                self.native_settings.chrome.right_sidebar_files_font_size = value
             }
             ChromeFontArea::Sidebar => self.native_settings.chrome.sidebar_font_size = value,
             ChromeFontArea::TabBar => self.native_settings.chrome.tab_font_size = value,
@@ -11906,6 +11922,24 @@ impl SettingsWindow {
                 SettingsAction::IncreaseChromeFontSize(area),
             )?;
             band_y += band;
+            if area == ChromeFontArea::RightSidebar {
+                // The file tree's own size, under the sidebar's, without a
+                // number of its own: the picture above has six places.
+                self.paint_compact_stepper_row(
+                    layers,
+                    x + indent,
+                    band_y,
+                    width - indent,
+                    band,
+                    &crate::i18n::tr("settings-font-size-file-list"),
+                    "settings-font-size-file-list-description",
+                    self.current_chrome_font_size_value(ChromeFontArea::RightSidebarFiles),
+                    SettingsAction::ResetChromeFontSize(ChromeFontArea::RightSidebarFiles),
+                    SettingsAction::DecreaseChromeFontSize(ChromeFontArea::RightSidebarFiles),
+                    SettingsAction::IncreaseChromeFontSize(ChromeFontArea::RightSidebarFiles),
+                )?;
+                band_y += band;
+            }
             if let Some(row) = TabRow::under(area) {
                 // How wide the row's tabs are, under their text size and
                 // its number: together the two decide how much of a title

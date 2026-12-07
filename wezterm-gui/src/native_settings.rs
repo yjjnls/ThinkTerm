@@ -1587,6 +1587,9 @@ pub(crate) struct NativeChromeSettings {
     /// Right sidebar (files / notes / snippets) text size; None follows
     /// home_font_size.
     pub(crate) right_sidebar_font_size: Option<f64>,
+    /// The file tree's own text size. `None` follows the right sidebar's
+    /// size plus two points, which is what the tree has always drawn at.
+    pub(crate) right_sidebar_files_font_size: Option<f64>,
     pub(crate) workspace_sidebar_width: Option<usize>,
     /// The Library's width in design pixels, as its edge was last left;
     /// `None` for the default.
@@ -3573,6 +3576,16 @@ pub(crate) fn right_sidebar_font_size(settings: &ThinkTermNativeSettings) -> f64
         .chrome
         .right_sidebar_font_size
         .unwrap_or_else(|| home_font_size(settings))
+        .clamp(10.0, 28.0)
+}
+
+/// The file tree's text size: its own, else the right sidebar's plus two
+/// points -- the size the tree drew at before it could be set apart.
+pub(crate) fn right_sidebar_files_font_size(settings: &ThinkTermNativeSettings) -> f64 {
+    settings
+        .chrome
+        .right_sidebar_files_font_size
+        .unwrap_or_else(|| right_sidebar_font_size(settings) + 2.0)
         .clamp(10.0, 28.0)
 }
 

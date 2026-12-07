@@ -8828,8 +8828,7 @@ impl crate::TermWindow {
 
     fn right_sidebar_file_preview_font_size(&self) -> f64 {
         let settings = crate::native_settings::load();
-        let base_font_size = crate::native_settings::right_sidebar_font_size(&settings);
-        (base_font_size + 2.0).max(FILE_FONT_MIN_SIZE)
+        crate::native_settings::right_sidebar_files_font_size(&settings)
     }
 
     fn right_sidebar_file_preview_render_metrics(&self) -> RenderMetrics {
