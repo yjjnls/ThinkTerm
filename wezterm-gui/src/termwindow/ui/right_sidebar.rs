@@ -14734,7 +14734,7 @@ impl crate::TermWindow {
                 if exact == Some(GitMark::Ignored) {
                     // What .gitignore names -- file or folder -- is dimmed.
                     git_mark_color(GitMark::Ignored)
-                } else if row.entry.name.starts_with('.') && !is_selected
+                } else if is_dir && row.entry.name.starts_with('.') && !is_selected
                     && !matches!(mark, Some(GitMark::Modified) | Some(GitMark::Deleted) | Some(GitMark::Conflicted) | Some(GitMark::Added) | Some(GitMark::Renamed))
                 {
                     // A hidden entry reads dimmer, as the dot entries do in
