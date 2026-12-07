@@ -13640,6 +13640,14 @@ impl crate::TermWindow {
         content_bottom: usize,
         icon_size: usize,
     ) -> anyhow::Result<()> {
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n % 120 == 0 {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "enter paint_files_sidebar"); }
+            }
+        }
         // Ask git for the tree's marks when they are missing or stale; the
         // answer arrives through the effect layer and repaints.
         self.maybe_request_git_status();
@@ -14008,6 +14016,14 @@ impl crate::TermWindow {
         content_width: usize,
         content_bottom: usize,
     ) -> anyhow::Result<()> {
+        {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n % 120 == 0 {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "enter paint_remote_files_tree"); }
+            }
+        }
         // Round buttons as tall as the filter box, spaced as the left
         // sidebar's New Thread and notifications buttons are.
         let refresh_size = self.ui_px(FILE_FILTER_HEIGHT);
@@ -14882,9 +14898,12 @@ impl crate::TermWindow {
                     };
                     promise::spawn::spawn(async move {
                         let manager = remote_connection_manager();
-                        let lease = match manager.acquire(connection_key, config, false).await {
+                        // The mux-domain tree holds no SFTP connection at all, so this
+                        // one is dialled for git alone.
+                        let lease = match manager.acquire(connection_key, config, true).await {
                             Ok(lease) => lease,
-                            Err(_) => {
+                            Err(err) => {
+                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "acquire failed: {err:?}"); }
                                 window.notify(TermWindowNotif::Apply(Box::new(
                                     move |term_window| {
                                         let effects = term_window
@@ -14899,6 +14918,7 @@ impl crate::TermWindow {
                                 return;
                             }
                         };
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "acquire ok root={:?}", root); }
                         let backend = lease.backend();
                         let quoted = root.as_str().replace('\'', "'\\''");
                         let command = format!(
@@ -14908,6 +14928,7 @@ impl crate::TermWindow {
                             .run(command, 4 * 1024 * 1024, std::time::Duration::from_secs(6))
                             .await;
                         drop(lease);
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "run: {:?}", result.as_ref().map(|r| (r.status, r.out.len(), r.cut))); }
                         let ok = matches!(&result, Ok(run) if run.status == Some(0));
                         let marks = match &result {
                             Ok(run) if ok => {
@@ -14917,6 +14938,7 @@ impl crate::TermWindow {
                             }
                             _ => Vec::new(),
                         };
+                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "parsed: {} first={:?}", marks.len(), marks.iter().take(3).map(|(p, m)| (p.as_str().to_string(), m.letter())).collect::<Vec<_>>()); }
                         window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
                             if term_window
                                 .right_sidebar_remote_files
