@@ -14736,18 +14736,16 @@ impl crate::TermWindow {
             }
             let name_color = {
                 use crate::termwindow::remote_files::GitMark;
-                if is_dir && row.entry.name.starts_with('.') && !is_selected {
-                    // A dot folder -- .git, .claude, .cursor -- is furniture.
-                    git_mark_color(GitMark::Ignored)
-                } else if mark == Some(GitMark::Ignored) {
+                if mark == Some(GitMark::Ignored) {
+                    // Only what .gitignore names is dimmed, as in VS Code.
                     git_mark_color(GitMark::Ignored)
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
                     // New files read green, as they do in VS Code.
                     git_mark_color(GitMark::Untracked)
-                } else if is_selected || is_dir {
-                    foreground
                 } else {
-                    muted_fg
+                    // Everything else -- dot folders included -- reads at
+                    // full strength.
+                    foreground
                 }
             };
             let text_y = y
@@ -22415,7 +22413,7 @@ fn git_mark_color(mark: crate::termwindow::remote_files::GitMark) -> LinearRgba 
         // VS Code paints new, untracked files green like added ones.
         GitMark::Untracked => (0x81, 0xB8, 0x8B),
         GitMark::Conflicted => (0xE0, 0x5C, 0x5C),
-        GitMark::Ignored => (0x6E, 0x6E, 0x6E),
+        GitMark::Ignored => (0x9A, 0x9A, 0x9A),
     };
     config::SrgbaTuple::from((r, g, b)).to_linear()
 }
