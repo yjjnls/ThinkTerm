@@ -14703,50 +14703,72 @@ impl crate::TermWindow {
         } else {
             // Same rule as the local tree: only a name the ellipsis actually
             // cut earns the hover tag.
+            let mark = self.right_sidebar_remote_files.git_mark(&row.entry.path);
+            let is_dir = row.entry.is_directory();
+            // VS Code's shape: the status sits at the right edge -- a letter
+            // for a file, a dot for a folder -- and the name keeps the rest.
+            let glyph = mark.map(|mark| {
+                if is_dir {
+                    ("●".to_string(), git_mark_color(mark))
+                } else {
+                    (mark.letter().to_string(), git_mark_color(mark))
+                }
+            });
+            let glyph_width = if glyph.is_some() {
+                self.ui_px(14)
+            } else {
+                0
+            };
+            let name_width = text_width.saturating_sub(glyph_width);
             if matches!(
-                self.ellipsize_ui_text(ui_font, &row.entry.name, text_width)?,
+                self.ellipsize_ui_text(ui_font, &row.entry.name, name_width)?,
                 Cow::Owned(_)
             ) {
                 self.right_sidebar_truncated_remote_file_rows
                     .insert(row.entry.path.clone());
             }
-            // git's letter rides beside the name, and the name takes its
-            // colour: the same reading VS Code gives a changed file.
-            let mark = self
-                .right_sidebar_remote_files
-                .git_mark(&row.entry.path);
-            // Files carry the letter; a folder only takes the colour, as
-            // VS Code does -- its verdict is its children's, not its own.
-            let label = match mark {
-                Some(mark) if !row.entry.is_directory() => {
-                    format!("{} {}", row.entry.name, mark.letter())
+            let name_color = {
+                use crate::termwindow::remote_files::GitMark;
+                if is_dir && row.entry.name.starts_with('.') && !is_selected {
+                    // A dot folder -- .git, .claude, .cursor -- is furniture.
+                    muted_fg
+                } else if mark == Some(GitMark::Untracked) && !is_dir {
+                    // New files read green, as they do in VS Code.
+                    git_mark_color(GitMark::Untracked)
+                } else if is_selected || is_dir {
+                    foreground
+                } else {
+                    muted_fg
                 }
-                _ => row.entry.name.clone(),
             };
+            let text_y = y
+                + row_metrics
+                    .row_height
+                    .saturating_sub(ui_metrics.cell_size.height as usize)
+                / 2;
             self.paint_sidebar_text(
                 layers,
                 ui_font,
                 ui_metrics,
-                &label,
+                &row.entry.name,
                 text_x,
-                y + row_metrics
-                    .row_height
-                    .saturating_sub(ui_metrics.cell_size.height as usize)
-                    / 2,
-                text_width,
-                // A dot folder -- .git, .claude, .cursor -- stays grey
-                // whether or not something under it changed: it is
-                // furniture, not work.
-                if row.entry.is_directory() && row.entry.name.starts_with('.') && !is_selected {
-                    muted_fg
-                } else {
-                    match mark {
-                        Some(mark) => git_mark_color(mark),
-                        None if row.entry.is_directory() || is_selected => foreground,
-                        None => muted_fg,
-                    }
-                },
-            )
+                text_y,
+                name_width,
+                name_color,
+            )?;
+            if let Some((text, color)) = glyph {
+                self.paint_sidebar_text(
+                    layers,
+                    ui_font,
+                    ui_metrics,
+                    &text,
+                    text_x + text_width.saturating_sub(glyph_width),
+                    text_y,
+                    glyph_width,
+                    color,
+                )?;
+            }
+            Ok(())
         }
     }
 
