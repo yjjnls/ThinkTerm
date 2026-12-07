@@ -14861,6 +14861,13 @@ impl crate::TermWindow {
     /// than a couple of seconds. The request is a transition, so a pending
     /// answer suppresses the next one.
     fn maybe_request_git_status(&mut self) {
+        {
+            let root = self.right_sidebar_remote_files.root.clone();
+            let stale = root.as_ref().map(|r| self.right_sidebar_remote_files.git_marks_stale(r));
+            let src = self.right_sidebar_remote_files.current_source_key();
+            let pending = self.right_sidebar_remote_files.git_marks_pending;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "maybe root={root:?} stale={stale:?} pending={pending} src={src:?}"); }
+        }
         let Some(root) = self.right_sidebar_remote_files.root.clone() else {
             return;
         };
@@ -14870,6 +14877,7 @@ impl crate::TermWindow {
         let effects = self
             .right_sidebar_remote_files
             .transition(RemoteFilesEvent::GitStatusRequested);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "effects={}", effects.len()); }
         self.apply_right_sidebar_remote_files_effects(effects);
     }
 
@@ -14881,64 +14889,46 @@ impl crate::TermWindow {
                     source_key,
                     root,
                 } => {
-                    // The tree can come from a mux domain, which holds no
-                    // SFTP lease of its own: ask the manager for the
-                    // project's connection instead, reusing the same host
-                    // config the panel dials with.
-                    let Some(target) = self.right_sidebar_remote_files.target.clone() else {
-                        continue;
-                    };
-                    let config = match Self::ssh_config_for_remote_files_target(&target) {
-                        Ok(config) => config,
-                        Err(_) => continue,
-                    };
-                    let connection_key = remote_connection_key(&source_key, &config);
+                    // Run git over the user's own ssh, the same way their
+                    // shell reaches the host: the panel's mux tree carries
+                    // no SFTP session to borrow, and dialling one through
+                    // the connection manager can stall on host-key checks.
                     let Some(window) = self.window.as_ref().cloned() else {
                         continue;
                     };
+                    let domain = source_key
+                        .strip_prefix("client-domain:")
+                        .unwrap_or(&source_key)
+                        .to_string();
                     promise::spawn::spawn(async move {
-                        let manager = remote_connection_manager();
-                        // The mux-domain tree holds no SFTP connection at all, so this
-                        // one is dialled for git alone.
-                        let lease = match manager.acquire(connection_key, config, true).await {
-                            Ok(lease) => lease,
-                            Err(err) => {
-                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "acquire failed: {err:?}"); }
-                                window.notify(TermWindowNotif::Apply(Box::new(
-                                    move |term_window| {
-                                        let effects = term_window
-                                            .right_sidebar_remote_files
-                                            .transition(RemoteFilesEvent::GitStatusFailed {
-                                                generation,
-                                            });
-                                        term_window
-                                            .apply_right_sidebar_remote_files_effects(effects);
-                                    },
-                                )));
-                                return;
-                            }
-                        };
-                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "acquire ok root={:?}", root); }
-                        let backend = lease.backend();
+                        let root = root.clone();
                         let quoted = root.as_str().replace('\'', "'\\''");
                         let command = format!(
                             "git -C '{quoted}' status --porcelain -z --untracked-files=all 2>/dev/null"
                         );
-                        let result = backend
-                            .run(command, 4 * 1024 * 1024, std::time::Duration::from_secs(6))
-                            .await;
-                        drop(lease);
-                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "run: {:?}", result.as_ref().map(|r| (r.status, r.out.len(), r.cut))); }
-                        let ok = matches!(&result, Ok(run) if run.status == Some(0));
-                        let marks = match &result {
-                            Ok(run) if ok => {
+                        let target = domain.clone();
+                        let ran = smol::unblock(move || {
+                            std::process::Command::new("ssh")
+                                .args([
+                                    "-o",
+                                    "BatchMode=yes",
+                                    "-o",
+                                    "ConnectTimeout=6",
+                                    &target,
+                                    &command,
+                                ])
+                                .output()
+                        })
+                        .await;
+                        let ok = matches!(&ran, Ok(out) if out.status.success());
+                        let marks = match &ran {
+                            Ok(out) if ok => {
                                 crate::termwindow::remote_files::RemoteFilesState::parse_git_status(
-                                    &run.out, &root,
+                                    &out.stdout, &root,
                                 )
                             }
                             _ => Vec::new(),
                         };
-                        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "parsed: {} first={:?}", marks.len(), marks.iter().take(3).map(|(p, m)| (p.as_str().to_string(), m.letter())).collect::<Vec<_>>()); }
                         window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
                             if term_window
                                 .right_sidebar_remote_files
