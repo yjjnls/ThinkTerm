@@ -14865,18 +14865,41 @@ impl crate::TermWindow {
                     source_key,
                     root,
                 } => {
-                    let Some(lease) = self.right_sidebar_remote_files_lease.as_ref() else {
+                    // The tree can come from a mux domain, which holds no
+                    // SFTP lease of its own: ask the manager for the
+                    // project's connection instead, reusing the same host
+                    // config the panel dials with.
+                    let Some(target) = self.right_sidebar_remote_files.target.clone() else {
                         continue;
                     };
-                    // No operation lease: the tree can be on screen from the
-                    // cache while the manager no longer retains the
-                    // connection, and reading git's answer is safe either
-                    // way -- a dead connection just fails the run.
-                    let backend = lease.backend();
+                    let config = match Self::ssh_config_for_remote_files_target(&target) {
+                        Ok(config) => config,
+                        Err(_) => continue,
+                    };
+                    let connection_key = remote_connection_key(&source_key, &config);
                     let Some(window) = self.window.as_ref().cloned() else {
                         continue;
                     };
                     promise::spawn::spawn(async move {
+                        let manager = remote_connection_manager();
+                        let lease = match manager.acquire(connection_key, config, false).await {
+                            Ok(lease) => lease,
+                            Err(_) => {
+                                window.notify(TermWindowNotif::Apply(Box::new(
+                                    move |term_window| {
+                                        let effects = term_window
+                                            .right_sidebar_remote_files
+                                            .transition(RemoteFilesEvent::GitStatusFailed {
+                                                generation,
+                                            });
+                                        term_window
+                                            .apply_right_sidebar_remote_files_effects(effects);
+                                    },
+                                )));
+                                return;
+                            }
+                        };
+                        let backend = lease.backend();
                         let quoted = root.as_str().replace('\'', "'\\''");
                         let command = format!(
                             "git -C '{quoted}' status --porcelain -z --untracked-files=all 2>/dev/null"
@@ -14884,10 +14907,13 @@ impl crate::TermWindow {
                         let result = backend
                             .run(command, 4 * 1024 * 1024, std::time::Duration::from_secs(6))
                             .await;
+                        drop(lease);
                         let ok = matches!(&result, Ok(run) if run.status == Some(0));
                         let marks = match &result {
                             Ok(run) if ok => {
-                                crate::termwindow::remote_files::RemoteFilesState::parse_git_status(&run.out, &root)
+                                crate::termwindow::remote_files::RemoteFilesState::parse_git_status(
+                                    &run.out, &root,
+                                )
                             }
                             _ => Vec::new(),
                         };
