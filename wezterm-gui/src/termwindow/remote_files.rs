@@ -2790,6 +2790,17 @@ impl RemoteFilesState {
     /// git's verdict for a path, when the marks describe the tree on screen.
     /// A directory takes the strongest verdict among what it contains, so a
     /// folder is coloured when anything under it changed.
+    /// git's own verdict for exactly this path, with no folder
+    /// aggregation: a directory git ignores itself is dimmed, one that
+    /// merely holds ignored files is not.
+    pub(crate) fn git_mark_exact(&self, path: &RemotePath) -> Option<GitMark> {
+        let wanted = squeeze_slashes(path.as_str());
+        self.git_marks
+            .iter()
+            .find(|(candidate, _)| squeeze_slashes(candidate.as_str()) == wanted)
+            .map(|(_, mark)| *mark)
+    }
+
     pub(crate) fn git_mark(&self, path: &RemotePath) -> Option<GitMark> {
         // Paths are compared after squeezing doubled slashes: the tree's
         // own paths and git's records are written by different hands.
@@ -2807,6 +2818,9 @@ impl RemoteFilesState {
             .iter()
             .filter(|(candidate, _)| squeeze_slashes(candidate.as_str()).starts_with(&prefix))
             .map(|(_, mark)| *mark)
+            // Ignored children say nothing about the folder: only a folder
+            // git ignores in its own right is dimmed.
+            .filter(|mark| *mark != GitMark::Ignored)
             .max_by_key(|mark| mark.rank())
     }
 

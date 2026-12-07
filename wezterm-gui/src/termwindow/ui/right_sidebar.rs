@@ -14688,6 +14688,9 @@ impl crate::TermWindow {
             // Same rule as the local tree: only a name the ellipsis actually
             // cut earns the hover tag.
             let mark = self.right_sidebar_remote_files.git_mark(&row.entry.path);
+            let exact = self
+                .right_sidebar_remote_files
+                .git_mark_exact(&row.entry.path);
             let is_dir = row.entry.is_directory();
             // VS Code's shape: the status sits at the right edge -- a letter
             // for a file, a dot for a folder -- and the name keeps the rest.
@@ -14728,10 +14731,15 @@ impl crate::TermWindow {
             }
             let name_color = {
                 use crate::termwindow::remote_files::GitMark;
-                if mark == Some(GitMark::Ignored) && !is_dir {
-                    // Only what .gitignore names is dimmed: a folder is not
-                    // dimmed for containing something ignored.
+                if exact == Some(GitMark::Ignored) {
+                    // What .gitignore names -- file or folder -- is dimmed.
                     git_mark_color(GitMark::Ignored)
+                } else if row.entry.name.starts_with('.') && !is_selected
+                    && !matches!(mark, Some(GitMark::Modified) | Some(GitMark::Deleted) | Some(GitMark::Conflicted) | Some(GitMark::Added) | Some(GitMark::Renamed))
+                {
+                    // A hidden entry reads dimmer, as the dot entries do in
+                    // VS Code's tree.
+                    hidden_entry_color()
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
                     // New files read green, as they do in VS Code.
                     git_mark_color(GitMark::Untracked)
@@ -22377,6 +22385,12 @@ fn preview_visible_line_range(
     let start = first_line.min(line_count);
     let end = start.saturating_add(max_lines).min(line_count);
     start..end
+}
+
+/// A hidden entry -- .claude, .git -- with no status of its own: dimmer
+/// than the rest, as VS Code's tree reads them.
+fn hidden_entry_color() -> LinearRgba {
+    config::SrgbaTuple::from((0x9A, 0x9A, 0x9A)).to_linear()
 }
 
 /// VS Code's colours for a file's git state.
