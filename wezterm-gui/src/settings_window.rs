@@ -11922,10 +11922,27 @@ impl SettingsWindow {
         let fold_y = top - self.ui_px(14.0);
         let open = self.ui.typography_open || !self.ui.search.text().is_empty();
         self.paint_typography_fold(layers, x, fold_y, width, band, open)?;
+        // The file tree's size sits outside the fold: it is not a text size,
+        // and it should not take a click to discover.
+        let size_y = fold_y + band;
+        self.paint_separator(layers, x, size_y, width)?;
+        self.paint_compact_stepper_row(
+            layers,
+            x,
+            size_y,
+            width,
+            band,
+            &crate::i18n::tr("settings-file-list-scale"),
+            "settings-file-list-scale-description",
+            self.current_file_list_scale(),
+            SettingsAction::ResetFileListScale,
+            SettingsAction::DecreaseFileListScale,
+            SettingsAction::IncreaseFileListScale,
+        )?;
         if !open {
-            return Ok(fold_y + band);
+            return Ok(size_y + band);
         }
-        let top = fold_y + band + self.ui_px(20.0);
+        let top = size_y + band + self.ui_px(20.0);
         let diagram_bottom = self.paint_typography_diagram(layers, x, top, width)?;
         let slot = self.ui_px(ROW_TILE_SIDE);
         let indent = slot + self.ui_px(ROW_TILE_GAP);
@@ -11976,21 +11993,6 @@ impl SettingsWindow {
                 band_y += band;
             }
         }
-        self.paint_separator(layers, x + indent, band_y, width - indent)?;
-        self.paint_compact_stepper_row(
-            layers,
-            x + indent,
-            band_y,
-            width - indent,
-            band,
-            &crate::i18n::tr("settings-file-list-scale"),
-            "settings-file-list-scale-description",
-            self.current_file_list_scale(),
-            SettingsAction::ResetFileListScale,
-            SettingsAction::DecreaseFileListScale,
-            SettingsAction::IncreaseFileListScale,
-        )?;
-        band_y += band;
         self.paint_separator(layers, x + indent, band_y, width - indent)?;
         let (tx, tw) = self.paint_band_tile(
             layers,
