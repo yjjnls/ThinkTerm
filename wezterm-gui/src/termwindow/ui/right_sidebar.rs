@@ -14707,17 +14707,22 @@ impl crate::TermWindow {
             let is_dir = row.entry.is_directory();
             // VS Code's shape: the status sits at the right edge -- a letter
             // for a file, a dot for a folder -- and the name keeps the rest.
-            let glyph = mark.map(|mark| {
-                if is_dir {
-                    ("●".to_string(), git_mark_color(mark))
+            let glyph = mark.and_then(|mark| {
+                use crate::termwindow::remote_files::GitMark;
+                if mark == GitMark::Ignored {
+                    // Ignored files say nothing at the right: they are only
+                    // dimmed, as VS Code dims them.
+                    None
+                } else if is_dir {
+                    Some(("●".to_string(), git_mark_color(mark)))
                 } else {
-                    (mark.letter().to_string(), git_mark_color(mark))
+                    Some((mark.letter().to_string(), git_mark_color(mark)))
                 }
             });
             let glyph_width = if glyph.is_some() {
                 // Wide enough for a letter plus air: a tighter box makes the
                 // painter turn the glyph into an ellipsis.
-                self.ui_px(26)
+                self.ui_px(40)
             } else {
                 0
             };
@@ -14733,6 +14738,8 @@ impl crate::TermWindow {
                 use crate::termwindow::remote_files::GitMark;
                 if is_dir && row.entry.name.starts_with('.') && !is_selected {
                     // A dot folder -- .git, .claude, .cursor -- is furniture.
+                    muted_fg
+                } else if mark == Some(GitMark::Ignored) {
                     muted_fg
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
                     // New files read green, as they do in VS Code.
@@ -14943,7 +14950,7 @@ impl crate::TermWindow {
                     std::thread::spawn(move || {
                         let quoted = root.as_str().replace('\'', "'\\''");
                         let command = format!(
-                            "git -C '{quoted}' status --porcelain -z --untracked-files=all 2>/dev/null"
+                            "git -C '{quoted}' status --porcelain -z --untracked-files=all --ignored=matching 2>/dev/null"
                         );
                         let ran = std::process::Command::new("ssh")
                             .args([
@@ -22408,6 +22415,7 @@ fn git_mark_color(mark: crate::termwindow::remote_files::GitMark) -> LinearRgba 
         // VS Code paints new, untracked files green like added ones.
         GitMark::Untracked => (0x81, 0xB8, 0x8B),
         GitMark::Conflicted => (0xE0, 0x5C, 0x5C),
+        GitMark::Ignored => (0x6E, 0x6E, 0x6E),
     };
     config::SrgbaTuple::from((r, g, b)).to_linear()
 }

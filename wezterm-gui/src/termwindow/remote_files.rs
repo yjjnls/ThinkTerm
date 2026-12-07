@@ -244,6 +244,8 @@ pub(crate) enum GitMark {
     Renamed,
     Untracked,
     Conflicted,
+    /// In .gitignore: shown grey, as VS Code shows it.
+    Ignored,
 }
 
 impl GitMark {
@@ -252,6 +254,7 @@ impl GitMark {
         match self {
             Self::Conflicted => 6,
             Self::Deleted => 5,
+            Self::Ignored => 0,
             Self::Modified => 4,
             Self::Renamed => 3,
             Self::Added => 2,
@@ -267,6 +270,7 @@ impl GitMark {
             Self::Renamed => 'R',
             Self::Untracked => 'U',
             Self::Conflicted => 'C',
+            Self::Ignored => ' ',
         }
     }
 }
@@ -2787,13 +2791,21 @@ impl RemoteFilesState {
     /// A directory takes the strongest verdict among what it contains, so a
     /// folder is coloured when anything under it changed.
     pub(crate) fn git_mark(&self, path: &RemotePath) -> Option<GitMark> {
-        if let Some(mark) = self.git_marks.get(path) {
-            return Some(*mark);
+        // Paths are compared after squeezing doubled slashes: the tree's
+        // own paths and git's records are written by different hands.
+        let wanted = squeeze_slashes(path.as_str());
+        if let Some(mark) = self
+            .git_marks
+            .iter()
+            .find(|(candidate, _)| squeeze_slashes(candidate.as_str()) == wanted)
+            .map(|(_, mark)| *mark)
+        {
+            return Some(mark);
         }
-        let prefix = format!("{}/", path.as_str().trim_end_matches('/'));
+        let prefix = format!("{wanted}/");
         self.git_marks
             .iter()
-            .filter(|(candidate, _)| candidate.as_str().starts_with(&prefix))
+            .filter(|(candidate, _)| squeeze_slashes(candidate.as_str()).starts_with(&prefix))
             .map(|(_, mark)| *mark)
             .max_by_key(|mark| mark.rank())
     }
@@ -2870,7 +2882,7 @@ impl RemoteFilesState {
             let mark = if x == '?' && y == '?' {
                 GitMark::Untracked
             } else if x == '!' && y == '!' {
-                continue;
+                GitMark::Ignored
             } else if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
                 GitMark::Conflicted
             } else if x == 'R' {
@@ -5953,4 +5965,23 @@ mod tests {
         assert_eq!(state.rows().len(), REMOTE_FILE_TREE_ROW_LIMIT + 1);
         assert!(state.has_truncated_directory());
     }
+}
+
+/// A remote path with doubled slashes and a trailing one removed, for
+/// comparing like with like.
+fn squeeze_slashes(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut previous_slash = false;
+    for ch in path.chars() {
+        if ch == '/' {
+            if previous_slash {
+                continue;
+            }
+            previous_slash = true;
+        } else {
+            previous_slash = false;
+        }
+        out.push(ch);
+    }
+    out.trim_end_matches('/').to_string()
 }
