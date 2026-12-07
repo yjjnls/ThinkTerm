@@ -14715,7 +14715,9 @@ impl crate::TermWindow {
                 }
             });
             let glyph_width = if glyph.is_some() {
-                self.ui_px(14)
+                // Wide enough for a letter plus air: a tighter box makes the
+                // painter turn the glyph into an ellipsis.
+                self.ui_px(26)
             } else {
                 0
             };
@@ -14893,6 +14895,13 @@ impl crate::TermWindow {
     /// than a couple of seconds. The request is a transition, so a pending
     /// answer suppresses the next one.
     fn maybe_request_git_status(&mut self) {
+        {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static ONCE: AtomicBool = AtomicBool::new(false);
+            if !ONCE.swap(true, Ordering::Relaxed) {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "BUILD vscode-rows-20261207-1945"); }
+            }
+        }
         {
             let root = self.right_sidebar_remote_files.root.clone();
             let stale = root.as_ref().map(|r| self.right_sidebar_remote_files.git_marks_stale(r));
