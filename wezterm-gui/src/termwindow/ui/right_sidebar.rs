@@ -13640,6 +13640,9 @@ impl crate::TermWindow {
         content_bottom: usize,
         icon_size: usize,
     ) -> anyhow::Result<()> {
+        // Ask git for the tree's marks when they are missing or stale; the
+        // answer arrives through the effect layer and repaints.
+        self.maybe_request_git_status();
         // Rebuilt as the rows paint below: only rows recorded this frame may
         // carry the truncated-name hover tag.
         self.right_sidebar_truncated_file_rows.clear();
@@ -14691,21 +14694,31 @@ impl crate::TermWindow {
                 self.right_sidebar_truncated_remote_file_rows
                     .insert(row.entry.path.clone());
             }
+            // git's letter rides beside the name, and the name takes its
+            // colour: the same reading VS Code gives a changed file.
+            let mark = self
+                .right_sidebar_remote_files
+                .git_mark(&row.entry.path)
+                .filter(|_| !row.entry.is_directory());
+            let label = match mark {
+                Some(mark) => format!("{} {}", row.entry.name, mark.letter()),
+                None => row.entry.name.clone(),
+            };
             self.paint_sidebar_text(
                 layers,
                 ui_font,
                 ui_metrics,
-                &row.entry.name,
+                &label,
                 text_x,
                 y + row_metrics
                     .row_height
                     .saturating_sub(ui_metrics.cell_size.height as usize)
                     / 2,
                 text_width,
-                if row.entry.is_directory() || is_selected {
-                    foreground
-                } else {
-                    muted_fg
+                match mark {
+                    Some(mark) => git_mark_color(mark),
+                    None if row.entry.is_directory() || is_selected => foreground,
+                    None => muted_fg,
                 },
             )
         }
@@ -14828,9 +14841,83 @@ impl crate::TermWindow {
         }
     }
 
+    /// Ask git for the remote tree's marks when they are missing or older
+    /// than a couple of seconds. The request is a transition, so a pending
+    /// answer suppresses the next one.
+    fn maybe_request_git_status(&mut self) {
+        let Some(root) = self.right_sidebar_remote_files.root.clone() else {
+            return;
+        };
+        if !self.right_sidebar_remote_files.git_marks_stale(&root) {
+            return;
+        }
+        let effects = self
+            .right_sidebar_remote_files
+            .transition(RemoteFilesEvent::GitStatusRequested);
+        self.apply_right_sidebar_remote_files_effects(effects);
+    }
+
     fn apply_right_sidebar_remote_files_effects(&mut self, effects: Vec<RemoteFilesEffect>) {
         for effect in effects {
             match effect {
+                RemoteFilesEffect::GitStatus {
+                    generation,
+                    source_key,
+                    root,
+                } => {
+                    let Some(lease) = self.right_sidebar_remote_files_lease.as_ref() else {
+                        continue;
+                    };
+                    let Some(operation_lease) = lease.operation_lease() else {
+                        continue;
+                    };
+                    let backend = lease.backend();
+                    let Some(window) = self.window.as_ref().cloned() else {
+                        continue;
+                    };
+                    promise::spawn::spawn(async move {
+                        let quoted = root.as_str().replace('\'', "'\\''");
+                        let command = format!(
+                            "git -C '{quoted}' status --porcelain -z --untracked-files=all 2>/dev/null"
+                        );
+                        let result = backend
+                            .run(command, 4 * 1024 * 1024, std::time::Duration::from_secs(6))
+                            .await;
+                        drop(operation_lease);
+                        let ok = matches!(&result, Ok(run) if run.status == Some(0));
+                        let marks = match &result {
+                            Ok(run) if ok => {
+                                crate::termwindow::remote_files::RemoteFilesState::parse_git_status(&run.out, &root)
+                            }
+                            _ => Vec::new(),
+                        };
+                        window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
+                            if term_window
+                                .right_sidebar_remote_files
+                                .current_source_key()
+                                .as_deref()
+                                != Some(source_key.as_str())
+                                || term_window.right_sidebar_remote_files.generation
+                                    != generation
+                            {
+                                return;
+                            }
+                            let event = if ok {
+                                RemoteFilesEvent::GitStatusLoaded {
+                                    generation,
+                                    root: root.clone(),
+                                    marks,
+                                }
+                            } else {
+                                RemoteFilesEvent::GitStatusFailed { generation }
+                            };
+                            let effects =
+                                term_window.right_sidebar_remote_files.transition(event);
+                            term_window.apply_right_sidebar_remote_files_effects(effects);
+                            term_window.invalidate_window();
+                        })));
+                    });
+                }
                 RemoteFilesEffect::ReleaseLease => {
                     self.right_sidebar_remote_files_lease.take();
                     self.close_right_sidebar_file_preview();
@@ -22244,6 +22331,20 @@ fn preview_visible_line_range(
     let start = first_line.min(line_count);
     let end = start.saturating_add(max_lines).min(line_count);
     start..end
+}
+
+/// VS Code's colours for a file's git state.
+fn git_mark_color(mark: crate::termwindow::remote_files::GitMark) -> LinearRgba {
+    use crate::termwindow::remote_files::GitMark;
+    let (r, g, b) = match mark {
+        GitMark::Modified => (0xE2, 0xC0, 0x8D),
+        GitMark::Added => (0x81, 0xB8, 0x8B),
+        GitMark::Deleted => (0xC7, 0x4E, 0x39),
+        GitMark::Renamed => (0x73, 0xC9, 0x91),
+        GitMark::Untracked => (0x9A, 0x9A, 0x9A),
+        GitMark::Conflicted => (0xE0, 0x5C, 0x5C),
+    };
+    config::SrgbaTuple::from((r, g, b)).to_linear()
 }
 
 pub(crate) fn right_sidebar_file_row_metrics(

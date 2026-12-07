@@ -235,6 +235,30 @@ pub(crate) struct RemoteRun {
     pub status: Option<u32>,
 }
 
+/// What git says about one path, as the file tree marks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GitMark {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Untracked,
+    Conflicted,
+}
+
+impl GitMark {
+    pub(crate) fn letter(self) -> char {
+        match self {
+            Self::Modified => 'M',
+            Self::Added => 'A',
+            Self::Deleted => 'D',
+            Self::Renamed => 'R',
+            Self::Untracked => 'U',
+            Self::Conflicted => 'C',
+        }
+    }
+}
+
 /// What is at a remote path, a link not followed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RemoteStat {
@@ -2592,6 +2616,12 @@ pub(crate) struct RemoteFilesState {
     pub preview: RemotePreviewStatus,
     pub error_message: Option<String>,
     pub generation: u64,
+    /// git's verdict for paths under `git_marks_root`, keyed by absolute
+    /// remote path.
+    pub(crate) git_marks: HashMap<RemotePath, GitMark>,
+    pub(crate) git_marks_root: Option<RemotePath>,
+    pub(crate) git_marks_at: Option<std::time::Instant>,
+    pub(crate) git_marks_pending: bool,
     /// True while a tree restored from cache is on screen but the fresh lease
     /// for it has not arrived yet. Effects that need the lease are deferred
     /// (the intent is already recorded in `loading_directories` / `preview`)
@@ -2644,6 +2674,10 @@ impl Default for RemoteFilesState {
             preview: RemotePreviewStatus::None,
             error_message: None,
             generation: 0,
+            git_marks: HashMap::new(),
+            git_marks_root: None,
+            git_marks_at: None,
+            git_marks_pending: false,
             awaiting_lease: false,
             cached_trees: HashMap::new(),
             cached_tree_order: VecDeque::new(),
@@ -2668,6 +2702,11 @@ pub(crate) enum RemoteFilesEffect {
         generation: u64,
         source_key: String,
         path: RemotePath,
+    },
+    GitStatus {
+        generation: u64,
+        source_key: String,
+        root: RemotePath,
     },
     ReleaseLease,
 }
@@ -2704,6 +2743,17 @@ pub(crate) enum RemoteFilesEvent {
         path: RemotePath,
         message: String,
     },
+    /// The panel wants git's verdict for its root, if it does not have a
+    /// fresh one.
+    GitStatusRequested,
+    GitStatusLoaded {
+        generation: u64,
+        root: RemotePath,
+        marks: Vec<(RemotePath, GitMark)>,
+    },
+    GitStatusFailed {
+        generation: u64,
+    },
     SelectFile(RemotePath),
     /// An entry stopped existing under its old path (deleted, or renamed
     /// away): drop its whole cached subtree NOW, not on the next re-list.
@@ -2721,6 +2771,105 @@ pub(crate) enum RemoteFilesEvent {
 }
 
 impl RemoteFilesState {
+    /// git's verdict for a path, when the marks describe the tree on screen.
+    pub(crate) fn git_mark(&self, path: &RemotePath) -> Option<GitMark> {
+        self.git_marks.get(path).copied()
+    }
+
+    /// Whether the marks should be asked for again: none for this root yet,
+    /// or two and a half seconds since the last answer (the tree repaints far
+    /// more often than git can usefully be asked).
+    pub(crate) fn git_marks_stale(&self, root: &RemotePath) -> bool {
+        self.git_marks_root.as_ref() != Some(root)
+            || self
+                .git_marks_at
+                .is_none_or(|at| at.elapsed().as_millis() >= 2500)
+    }
+
+    /// The three git events, handled apart from the tree's own transitions:
+    /// they never change the tree, only the marks beside it.
+    fn git_transition(&mut self, event: &RemoteFilesEvent) -> Option<Vec<RemoteFilesEffect>> {
+        match event {
+            RemoteFilesEvent::GitStatusRequested => {
+                let root = self.root.clone()?;
+                if self.git_marks_pending {
+                    return Some(Vec::new());
+                }
+                let source_key = self.current_source_key()?;
+                self.git_marks_pending = true;
+                Some(vec![RemoteFilesEffect::GitStatus {
+                    generation: self.generation,
+                    source_key,
+                    root,
+                }])
+            }
+            RemoteFilesEvent::GitStatusLoaded {
+                generation,
+                root,
+                marks,
+            } => {
+                self.git_marks_pending = false;
+                if *generation != self.generation || self.root.as_ref() != Some(root) {
+                    return Some(Vec::new());
+                }
+                self.git_marks = marks.iter().cloned().collect();
+                self.git_marks_root = Some(root.clone());
+                self.git_marks_at = Some(std::time::Instant::now());
+                Some(Vec::new())
+            }
+            RemoteFilesEvent::GitStatusFailed { generation } => {
+                self.git_marks_pending = false;
+                if *generation == self.generation {
+                    self.git_marks_at = Some(std::time::Instant::now());
+                }
+                Some(Vec::new())
+            }
+            _ => None,
+        }
+    }
+
+    /// Parse `git status --porcelain -z` output into marks keyed by absolute
+    /// remote path under `root`.
+    pub(crate) fn parse_git_status(out: &[u8], root: &RemotePath) -> Vec<(RemotePath, GitMark)> {
+        let mut marks = Vec::new();
+        let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
+        let root_str = root.as_str().trim_end_matches('/');
+        while let Some(record) = fields.next() {
+            if record.len() < 4 {
+                continue;
+            }
+            let x = record[0] as char;
+            let y = record[1] as char;
+            let path = String::from_utf8_lossy(&record[3..]).to_string();
+            // A rename or copy record is followed by its original path.
+            if matches!(x, 'R' | 'C') {
+                let _original = fields.next();
+            }
+            let mark = if x == '?' && y == '?' {
+                GitMark::Untracked
+            } else if x == '!' && y == '!' {
+                continue;
+            } else if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+                GitMark::Conflicted
+            } else if x == 'R' {
+                GitMark::Renamed
+            } else if x == 'A' {
+                GitMark::Added
+            } else if x == 'D' || y == 'D' {
+                GitMark::Deleted
+            } else if x == 'M' || y == 'M' || x == 'T' || y == 'T' {
+                GitMark::Modified
+            } else {
+                continue;
+            };
+            let absolute = format!("{root_str}/{path}");
+            if let Ok(remote) = RemotePath::from_server_absolute(&absolute) {
+                marks.push((remote, mark));
+            }
+        }
+        marks
+    }
+
     pub(crate) fn source_key(source: &RemoteFilesSource) -> String {
         match source {
             RemoteFilesSource::SshHost(host) => format!("ssh-host:{host}"),
@@ -2751,7 +2900,13 @@ impl RemoteFilesState {
     }
 
     pub(crate) fn transition(&mut self, event: RemoteFilesEvent) -> Vec<RemoteFilesEffect> {
+        if let Some(effects) = self.git_transition(&event) {
+            return effects;
+        }
         match event {
+            RemoteFilesEvent::GitStatusRequested
+            | RemoteFilesEvent::GitStatusLoaded { .. }
+            | RemoteFilesEvent::GitStatusFailed { .. } => return Vec::new(),
             RemoteFilesEvent::TargetChanged(target) => {
                 if self.target == target {
                     return Vec::new();
