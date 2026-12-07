@@ -10176,7 +10176,7 @@ impl crate::TermWindow {
         let tree_top = content_top + header_height + self.ui_px(4);
         let tree_bottom = content_bottom.saturating_sub(self.ui_px(SIDEBAR_INSET));
         let visible_height = tree_bottom.saturating_sub(tree_top);
-        let row_metrics = right_sidebar_file_row_metrics(ui_metrics);
+        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
         let max_scroll = rows
             .len()
             .saturating_mul(row_metrics.row_height)
@@ -14115,7 +14115,7 @@ impl crate::TermWindow {
             );
         }
 
-        let row_metrics = right_sidebar_file_row_metrics(ui_metrics);
+        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
         let truncated_height =
             if !searching && self.right_sidebar_remote_files.has_truncated_directory() {
                 row_metrics.row_height
@@ -18660,7 +18660,7 @@ impl crate::TermWindow {
             );
         }
 
-        let row_metrics = right_sidebar_file_row_metrics(ui_metrics);
+        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
         // A copy started here must report itself here; the strip is shared
         // with the remote tree, so reserve its space the same way.
         // The transfer strip is the one thing that can sit under this list, and
@@ -22249,13 +22249,22 @@ fn preview_visible_line_range(
 
 pub(crate) fn right_sidebar_file_row_metrics(
     ui_metrics: RenderMetrics,
+    scale: f64,
 ) -> RightSidebarFileRowMetrics {
     // Font metrics already follow the window DPI. Derive the row chrome from
     // those metrics so the file tree keeps the same logical size across
-    // displays instead of being pinned by physical-pixel clamps.
+    // displays instead of being pinned by physical-pixel clamps. `scale` is
+    // the reader's multiplier on top of that derivation
+    // (`right_sidebar_file_scale`), clamped so the tree stays usable.
+    let scale = if scale.is_finite() {
+        scale.clamp(0.8, 2.0)
+    } else {
+        1.0
+    };
     let cell_height = (ui_metrics.cell_size.height as usize).max(1);
-    let row_height = (cell_height * 17 / 10).max(cell_height);
-    let icon_size = (cell_height * 13 / 10)
+    let row_height = ((cell_height * 17 / 10) as f64 * scale).round() as usize;
+    let row_height = row_height.max(1);
+    let icon_size = (((cell_height * 13 / 10) as f64 * scale).round() as usize)
         .min(row_height.saturating_sub(1))
         .max(1);
     let chevron_size = (icon_size * 72 / 100).max(1);
@@ -26907,9 +26916,9 @@ mod tests {
 
     #[test]
     fn file_row_metrics_scale_with_font_height() {
-        let small = right_sidebar_file_row_metrics(test_render_metrics(18, 9));
-        let normal = right_sidebar_file_row_metrics(test_render_metrics(26, 13));
-        let large = right_sidebar_file_row_metrics(test_render_metrics(48, 24));
+        let small = right_sidebar_file_row_metrics(test_render_metrics(18, 9), 1.0);
+        let normal = right_sidebar_file_row_metrics(test_render_metrics(26, 13), 1.0);
+        let large = right_sidebar_file_row_metrics(test_render_metrics(48, 24), 1.0);
 
         assert_eq!(small.row_height, 30);
         assert_eq!(small.icon_size, 23);
@@ -26922,6 +26931,28 @@ mod tests {
         assert!(large.row_height > normal.row_height);
         assert!(large.icon_size > normal.icon_size);
         assert!(large.chevron_size > normal.chevron_size);
+    }
+
+    #[test]
+    fn file_row_metrics_scale_with_the_reader_multiplier() {
+        let base = right_sidebar_file_row_metrics(test_render_metrics(26, 13), 1.0);
+        let bigger = right_sidebar_file_row_metrics(test_render_metrics(26, 13), 1.5);
+        let smaller = right_sidebar_file_row_metrics(test_render_metrics(26, 13), 0.8);
+
+        assert!(bigger.row_height > base.row_height);
+        assert!(bigger.icon_size > base.icon_size);
+        assert!(smaller.row_height < base.row_height);
+        assert!(smaller.icon_size < base.icon_size);
+
+        // Out-of-range and non-finite multipliers are clamped, not honoured.
+        assert_eq!(
+            right_sidebar_file_row_metrics(test_render_metrics(26, 13), 99.0),
+            right_sidebar_file_row_metrics(test_render_metrics(26, 13), 2.0)
+        );
+        assert_eq!(
+            right_sidebar_file_row_metrics(test_render_metrics(26, 13), f64::NAN),
+            base
+        );
     }
 
     #[test]

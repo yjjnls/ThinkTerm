@@ -272,6 +272,16 @@ pub struct Config {
     #[dynamic(default = "default_true")]
     pub right_sidebar_search_respects_gitignore: bool,
 
+    /// Scales the right sidebar's file tree: its row height, icons, chevrons
+    /// and indentation together.
+    ///
+    /// The tree's sizes are otherwise derived from the UI font, so this is
+    /// only needed when the icons should read larger or smaller than the text
+    /// at the sidebar's font size. 1.0 keeps the font-derived size; values
+    /// outside 0.8 through 2.0 are clamped to that range.
+    #[dynamic(default = "default_f64_one")]
+    pub right_sidebar_file_scale: f64,
+
     /// Specifies a map of environment variables that should be set
     /// when spawning commands in the local domain.
     /// This is not used when working with remote domains.
@@ -1047,6 +1057,10 @@ impl_lua_conversion_dynamic!(Config);
 
 fn default_one() -> usize {
     1
+}
+
+fn default_f64_one() -> f64 {
+    1.0
 }
 
 fn default_ulimit_nofile() -> u64 {
