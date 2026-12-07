@@ -13640,14 +13640,6 @@ impl crate::TermWindow {
         content_bottom: usize,
         icon_size: usize,
     ) -> anyhow::Result<()> {
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static N: AtomicU64 = AtomicU64::new(0);
-            let n = N.fetch_add(1, Ordering::Relaxed);
-            if n % 120 == 0 {
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "enter paint_files_sidebar"); }
-            }
-        }
         // Ask git for the tree's marks when they are missing or stale; the
         // answer arrives through the effect layer and repaints.
         self.maybe_request_git_status();
@@ -14016,14 +14008,6 @@ impl crate::TermWindow {
         content_width: usize,
         content_bottom: usize,
     ) -> anyhow::Result<()> {
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static N: AtomicU64 = AtomicU64::new(0);
-            let n = N.fetch_add(1, Ordering::Relaxed);
-            if n % 120 == 0 {
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git2.log") { use std::io::Write; let _ = writeln!(f, "enter paint_remote_files_tree"); }
-            }
-        }
         // Round buttons as tall as the filter box, spaced as the left
         // sidebar's New Thread and notifications buttons are.
         let refresh_size = self.ui_px(FILE_FILTER_HEIGHT);
@@ -14908,20 +14892,6 @@ impl crate::TermWindow {
     /// than a couple of seconds. The request is a transition, so a pending
     /// answer suppresses the next one.
     fn maybe_request_git_status(&mut self) {
-        {
-            use std::sync::atomic::{AtomicBool, Ordering};
-            static ONCE: AtomicBool = AtomicBool::new(false);
-            if !ONCE.swap(true, Ordering::Relaxed) {
-                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "BUILD vscode-rows-20261207-1945"); }
-            }
-        }
-        {
-            let root = self.right_sidebar_remote_files.root.clone();
-            let stale = root.as_ref().map(|r| self.right_sidebar_remote_files.git_marks_stale(r));
-            let src = self.right_sidebar_remote_files.current_source_key();
-            let pending = self.right_sidebar_remote_files.git_marks_pending;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "maybe root={root:?} stale={stale:?} pending={pending} src={src:?}"); }
-        }
         let Some(root) = self.right_sidebar_remote_files.root.clone() else {
             return;
         };
@@ -14931,7 +14901,6 @@ impl crate::TermWindow {
         let effects = self
             .right_sidebar_remote_files
             .transition(RemoteFilesEvent::GitStatusRequested);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "effects={}", effects.len()); }
         self.apply_right_sidebar_remote_files_effects(effects);
     }
 
@@ -14978,7 +14947,6 @@ impl crate::TermWindow {
                             _ => Vec::new(),
                         };
                         window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
-                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/tt-git3.log") { use std::io::Write; let _ = writeln!(f, "notify gen={generation} cur={} marks={}", term_window.right_sidebar_remote_files.generation, marks.len()); }
                             let event = if ok {
                                 RemoteFilesEvent::GitStatusLoaded {
                                     generation,
@@ -22421,7 +22389,7 @@ fn git_mark_color(mark: crate::termwindow::remote_files::GitMark) -> LinearRgba 
         // VS Code paints new, untracked files green like added ones.
         GitMark::Untracked => (0x81, 0xB8, 0x8B),
         GitMark::Conflicted => (0xE0, 0x5C, 0x5C),
-        GitMark::Ignored => (0x9A, 0x9A, 0x9A),
+        GitMark::Ignored => (0x70, 0x70, 0x70),
     };
     config::SrgbaTuple::from((r, g, b)).to_linear()
 }
