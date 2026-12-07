@@ -2576,6 +2576,9 @@ enum SettingsAction {
     DecreaseChromeFontSize(ChromeFontArea),
     IncreaseChromeFontSize(ChromeFontArea),
     ResetChromeFontSize(ChromeFontArea),
+    DecreaseFileListScale,
+    IncreaseFileListScale,
+    ResetFileListScale,
     DecreaseTabWidth(TabRow),
     IncreaseTabWidth(TabRow),
     ResetTabWidth(TabRow),
@@ -6189,10 +6192,54 @@ impl SettingsWindow {
         }
     }
 
+    /// The file tree's scale as this window shows it: this window's
+    /// setting, else the configuration's `right_sidebar_file_scale`.
+    fn current_file_list_scale(&self) -> f64 {
+        let value = self
+            .native_settings
+            .chrome
+            .right_sidebar_file_scale
+            .unwrap_or(configuration().right_sidebar_file_scale);
+        if value.is_finite() {
+            value.clamp(0.8, 2.0)
+        } else {
+            1.0
+        }
+    }
+
+    fn step_file_list_scale(&mut self, delta: f64) {
+        let value = ((self.current_file_list_scale() + delta) * 10.0).round() / 10.0;
+        self.save_file_list_scale(Some(value));
+    }
+
+    /// Made to the latest settings, as the tab widths are: this window's copy
+    /// can be older than what another window saved. `None` hands the scale
+    /// back to the configuration file.
+    fn save_file_list_scale(&mut self, scale: Option<f64>) {
+        let setting = crate::i18n::tr("settings-file-list-scale");
+        let scale = scale.map(|value| (value.clamp(0.8, 2.0) * 10.0).round() / 10.0);
+        match crate::native_settings::update(|settings| {
+            settings.chrome.right_sidebar_file_scale = scale
+        }) {
+            Ok(saved) => {
+                self.set_native_settings((*saved).clone());
+                if let Some(front_end) = crate::frontend::try_front_end() {
+                    front_end.invalidate_all_windows();
+                }
+                self.status = settings_tr("settings-status-saved", &[("setting", setting)]);
+            }
+            Err(err) => {
+                self.status = settings_tr(
+                    "settings-status-save-error",
+                    &[("setting", setting), ("error", format!("{err:#}"))],
+                );
+            }
+        }
+    }
+
     fn current_settings_font_weight_value(&self) -> f64 {
         crate::native_settings::settings_font_weight(&self.native_settings) as f64
     }
-
     fn step_settings_font_weight(&mut self, delta: i16) {
         let current = crate::native_settings::settings_font_weight(&self.native_settings);
         let value = next_settings_font_weight(current, delta > 0);
@@ -8829,6 +8876,9 @@ impl SettingsWindow {
             SettingsAction::DecreaseChromeFontSize(area) => self.step_chrome_font_size(area, -1.0),
             SettingsAction::IncreaseChromeFontSize(area) => self.step_chrome_font_size(area, 1.0),
             SettingsAction::ResetChromeFontSize(area) => self.reset_chrome_font_size(area),
+            SettingsAction::DecreaseFileListScale => self.step_file_list_scale(-0.1),
+            SettingsAction::IncreaseFileListScale => self.step_file_list_scale(0.1),
+            SettingsAction::ResetFileListScale => self.save_file_list_scale(None),
             SettingsAction::DecreaseTabWidth(row) => self.step_tab_width(row, false),
             SettingsAction::IncreaseTabWidth(row) => self.step_tab_width(row, true),
             SettingsAction::ResetTabWidth(row) => self.save_tab_width(row, None),
@@ -11926,6 +11976,21 @@ impl SettingsWindow {
                 band_y += band;
             }
         }
+        self.paint_separator(layers, x + indent, band_y, width - indent)?;
+        self.paint_compact_stepper_row(
+            layers,
+            x + indent,
+            band_y,
+            width - indent,
+            band,
+            &crate::i18n::tr("settings-file-list-scale"),
+            "settings-file-list-scale-description",
+            self.current_file_list_scale(),
+            SettingsAction::ResetFileListScale,
+            SettingsAction::DecreaseFileListScale,
+            SettingsAction::IncreaseFileListScale,
+        )?;
+        band_y += band;
         self.paint_separator(layers, x + indent, band_y, width - indent)?;
         let (tx, tw) = self.paint_band_tile(
             layers,

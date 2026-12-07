@@ -1587,6 +1587,10 @@ pub(crate) struct NativeChromeSettings {
     /// Right sidebar (files / notes / snippets) text size; None follows
     /// home_font_size.
     pub(crate) right_sidebar_font_size: Option<f64>,
+    /// The right sidebar file tree's scale: its rows, icons, chevrons and
+    /// indentation together. `None` follows the configuration file's
+    /// `right_sidebar_file_scale`.
+    pub(crate) right_sidebar_file_scale: Option<f64>,
     pub(crate) workspace_sidebar_width: Option<usize>,
     /// The Library's width in design pixels, as its edge was last left;
     /// `None` for the default.
@@ -3574,6 +3578,20 @@ pub(crate) fn right_sidebar_font_size(settings: &ThinkTermNativeSettings) -> f64
         .right_sidebar_font_size
         .unwrap_or_else(|| home_font_size(settings))
         .clamp(10.0, 28.0)
+}
+
+/// The right sidebar file tree's scale, as Settings chose it or else as the
+/// configuration file asked. Clamped the same way the configuration is.
+pub(crate) fn right_sidebar_file_scale() -> f64 {
+    let chosen = load_shared()
+        .chrome
+        .right_sidebar_file_scale
+        .unwrap_or_else(|| config::configuration().right_sidebar_file_scale);
+    if chosen.is_finite() {
+        chosen.clamp(0.8, 2.0)
+    } else {
+        1.0
+    }
 }
 
 pub(crate) fn workspace_sidebar_width() -> Option<usize> {

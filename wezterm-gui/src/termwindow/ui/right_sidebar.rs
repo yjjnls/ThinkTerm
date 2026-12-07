@@ -9820,7 +9820,7 @@ impl crate::TermWindow {
                     // the same multiplier or rows grow while icons do not.
                     let base = (file_metrics.cell_size.height as usize + self.ui_px(6))
                         .clamp(self.ui_px(22), self.ui_px(28));
-                    let scale = self.config.right_sidebar_file_scale;
+                    let scale = crate::native_settings::right_sidebar_file_scale();
                     let scale = if scale.is_finite() {
                         scale.clamp(0.8, 2.0)
                     } else {
@@ -10188,7 +10188,7 @@ impl crate::TermWindow {
         let tree_top = content_top + header_height + self.ui_px(4);
         let tree_bottom = content_bottom.saturating_sub(self.ui_px(SIDEBAR_INSET));
         let visible_height = tree_bottom.saturating_sub(tree_top);
-        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
+        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, crate::native_settings::right_sidebar_file_scale());
         let max_scroll = rows
             .len()
             .saturating_mul(row_metrics.row_height)
@@ -14127,7 +14127,7 @@ impl crate::TermWindow {
             );
         }
 
-        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
+        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, crate::native_settings::right_sidebar_file_scale());
         let truncated_height =
             if !searching && self.right_sidebar_remote_files.has_truncated_directory() {
                 row_metrics.row_height
@@ -18672,7 +18672,7 @@ impl crate::TermWindow {
             );
         }
 
-        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
+        let row_metrics = right_sidebar_file_row_metrics(ui_metrics, crate::native_settings::right_sidebar_file_scale());
         // A copy started here must report itself here; the strip is shared
         // with the remote tree, so reserve its space the same way.
         // The transfer strip is the one thing that can sit under this list, and

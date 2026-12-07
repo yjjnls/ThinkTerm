@@ -317,7 +317,7 @@ impl TermWindow {
         // one control: same height, same icon size, same gaps, all derived from
         // the font instead of from physical-pixel constants. Rows sit flush
         // against each other -- no gap, no card, no border.
-        let metrics = right_sidebar_file_row_metrics(ui_metrics, self.config.right_sidebar_file_scale);
+        let metrics = right_sidebar_file_row_metrics(ui_metrics, crate::native_settings::right_sidebar_file_scale());
         // The panel's bottom padding, which doubles as the mask that keeps
         // rows out of it. Whatever overshoots it runs past the panel, where
         // the window edge cuts it: the panel runs the full window height.
