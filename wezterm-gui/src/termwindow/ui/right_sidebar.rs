@@ -14734,15 +14734,17 @@ impl crate::TermWindow {
                     .saturating_sub(ui_metrics.cell_size.height as usize)
                     / 2,
                 text_width,
-                match mark {
-                    // A dot folder -- .git, .claude, .cursor -- stays grey
-                    // unless it is selected: it is furniture, not work.
-                    Some(_) if row.entry.is_directory() && row.entry.name.starts_with('.') => {
-                        muted_fg
+                // A dot folder -- .git, .claude, .cursor -- stays grey
+                // whether or not something under it changed: it is
+                // furniture, not work.
+                if row.entry.is_directory() && row.entry.name.starts_with('.') && !is_selected {
+                    muted_fg
+                } else {
+                    match mark {
+                        Some(mark) => git_mark_color(mark),
+                        None if row.entry.is_directory() || is_selected => foreground,
+                        None => muted_fg,
                     }
-                    Some(mark) => git_mark_color(mark),
-                    None if row.entry.is_directory() || is_selected => foreground,
-                    None => muted_fg,
                 },
             )
         }
