@@ -14738,9 +14738,9 @@ impl crate::TermWindow {
                 use crate::termwindow::remote_files::GitMark;
                 if is_dir && row.entry.name.starts_with('.') && !is_selected {
                     // A dot folder -- .git, .claude, .cursor -- is furniture.
-                    muted_fg
+                    git_mark_color(GitMark::Ignored)
                 } else if mark == Some(GitMark::Ignored) {
-                    muted_fg
+                    git_mark_color(GitMark::Ignored)
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
                     // New files read green, as they do in VS Code.
                     git_mark_color(GitMark::Untracked)
