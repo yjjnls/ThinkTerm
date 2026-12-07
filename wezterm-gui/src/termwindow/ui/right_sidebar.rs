@@ -14731,10 +14731,19 @@ impl crate::TermWindow {
             }
             let name_color = {
                 use crate::termwindow::remote_files::GitMark;
+                // What reads dim in VS Code: an ignored file, or a hidden
+                // folder whose own contents are ignored. A plain folder --
+                // github, sandbox-system -- stays at full strength even
+                // when git excludes it whole.
                 if exact == Some(GitMark::Ignored) && !is_dir {
-                    // VS Code dims an ignored file and nothing else: an
-                    // ignored folder -- .pytest_cache, sandbox-system -- is
-                    // drawn like any other folder.
+                    git_mark_color(GitMark::Ignored)
+                } else if is_dir
+                    && row.entry.name.starts_with('.')
+                    && (exact == Some(GitMark::Ignored)
+                        || self
+                            .right_sidebar_remote_files
+                            .has_ignored_below(&row.entry.path))
+                {
                     git_mark_color(GitMark::Ignored)
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
                     // New files read green, as they do in VS Code.

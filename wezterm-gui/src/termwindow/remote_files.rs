@@ -2801,6 +2801,16 @@ impl RemoteFilesState {
             .map(|(_, mark)| *mark)
     }
 
+    /// Whether anything git ignores lives under this folder: a hidden
+    /// folder with ignored contents reads dim in VS Code, a plain folder
+    /// never does.
+    pub(crate) fn has_ignored_below(&self, path: &RemotePath) -> bool {
+        let prefix = format!("{}/", squeeze_slashes(path.as_str()));
+        self.git_marks.iter().any(|(candidate, mark)| {
+            *mark == GitMark::Ignored && squeeze_slashes(candidate.as_str()).starts_with(&prefix)
+        })
+    }
+
     pub(crate) fn git_mark(&self, path: &RemotePath) -> Option<GitMark> {
         // Paths are compared after squeezing doubled slashes: the tree's
         // own paths and git's records are written by different hands.
