@@ -14738,11 +14738,11 @@ impl crate::TermWindow {
                 if exact == Some(GitMark::Ignored) && !is_dir {
                     git_mark_color(GitMark::Ignored)
                 } else if is_dir
-                    && row.entry.name.starts_with('.')
                     && (exact == Some(GitMark::Ignored)
-                        || self
-                            .right_sidebar_remote_files
-                            .has_ignored_below(&row.entry.path))
+                        || (row.entry.name.starts_with('.')
+                            && self
+                                .right_sidebar_remote_files
+                                .has_ignored_below(&row.entry.path)))
                 {
                     git_mark_color(GitMark::Ignored)
                 } else if mark == Some(GitMark::Untracked) && !is_dir {
@@ -14952,7 +14952,7 @@ impl crate::TermWindow {
                             ])
                             .output();
                         let ok = matches!(&ran, Ok(out) if out.status.success());
-                        let marks = match &ran {
+                        let mut marks = match &ran {
                             Ok(out) if ok => {
                                 crate::termwindow::remote_files::RemoteFilesState::parse_git_status(
                                     &out.stdout, &root,
@@ -14960,6 +14960,52 @@ impl crate::TermWindow {
                             }
                             _ => Vec::new(),
                         };
+                        // VS Code leaves an ignored directory alone when it
+                        // is a checkout of its own: only a plain ignored
+                        // folder is dimmed. Ask the host which of those
+                        // directories carry a .git.
+                        if ok {
+                            let dirs: Vec<String> = marks
+                                .iter()
+                                .filter(|(_, mark)| {
+                                    *mark == crate::termwindow::remote_files::GitMark::Ignored
+                                })
+                                .map(|(path, _)| path.as_str().to_string())
+                                .collect();
+                            if !dirs.is_empty() {
+                                let mut script = String::from("cd '");
+                                script.push_str(&root.as_str().replace('\'', "'\\''"));
+                                script.push_str("' || exit 0; for p in");
+                                for dir in &dirs {
+                                    script.push_str(" '");
+                                    script.push_str(&dir.replace('\'', "'\\''"));
+                                    script.push_str("'");
+                                }
+                                script.push_str("; do [ -d \"$p\" ] && [ ! -e \"$p/.git\" ] && echo \"$p\"; done");
+                                let ran2 = std::process::Command::new("ssh")
+                                    .args([
+                                        "-o",
+                                        "BatchMode=yes",
+                                        "-o",
+                                        "ConnectTimeout=6",
+                                        &domain,
+                                        &script,
+                                    ])
+                                    .output();
+                                if let Ok(out2) = ran2 {
+                                    let plain: std::collections::HashSet<String> = String::from_utf8_lossy(&out2.stdout)
+                                        .lines()
+                                        .map(|line| line.trim().to_string())
+                                        .filter(|line| !line.is_empty())
+                                        .collect();
+                                    marks.retain(|(path, mark)| {
+                                        *mark
+                                            != crate::termwindow::remote_files::GitMark::Ignored
+                                            || plain.contains(path.as_str())
+                                    });
+                                }
+                            }
+                        }
                         window.notify(TermWindowNotif::Apply(Box::new(move |term_window| {
                             let event = if ok {
                                 RemoteFilesEvent::GitStatusLoaded {
