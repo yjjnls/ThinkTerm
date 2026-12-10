@@ -715,7 +715,7 @@ pub(crate) enum ContextMenuApplicationAction {
     ToggleAgentsMachineFilter(String),
     /// Agents panel pin menu: keep this Claude conversation in view, or stop
     /// keeping it.
-    TogglePinnedClaudeSession(String),
+    TogglePinnedClaudeSession { id: String, name: String },
     SetAgentsGroupBy(crate::native_settings::AgentsGroupBy),
     SetAgentsSortBy(crate::native_settings::AgentsSortBy),
     /// Agents panel view menu: one part of programs' status reports, shown

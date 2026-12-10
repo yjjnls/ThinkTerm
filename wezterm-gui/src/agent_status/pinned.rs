@@ -1,108 +1,78 @@
 //! Claude conversations the agents panel keeps in view even when no pane
 //! shows them.
 //!
-//! The list comes from `pinned_claude_sessions` in the configuration: a host
-//! (`ssh` name; empty for this device) and the names the sessions carry in
-//! `~/.claude/sessions/<pid>.json`. A small thread refreshes them every few
-//! seconds; the panel reads the last snapshot.
+//! The catalogue comes from the host's own files: `~/.claude/projects/*/*.jsonl`
+//! (title and session id) plus `~/.claude/sessions/*.json` (the live status of a
+//! running conversation). Pins are stored by session id in
+//! `~/.local/share/thinkterm/pinned_claude.json`; a small thread refreshes the
+//! list every few seconds and the panel reads the last snapshot.
 
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// One pinned conversation, as its session file describes it.
+/// One conversation the panel can show.
+#[derive(Clone, Debug)]
+pub(crate) struct CatalogEntry {
+    pub id: String,
+    pub name: String,
+    /// `idle`, `working`, `blocked` for a running conversation; empty for one
+    /// that has ended.
+    pub status: String,
+    pub cwd: String,
+    /// Milliseconds since the epoch.
+    pub updated_ms: u64,
+    pub tasks: usize,
+}
+
+/// One pinned conversation with its task list loaded.
 #[derive(Clone, Debug)]
 pub(crate) struct PinnedSession {
     pub name: String,
-    /// `idle`, `working`, `blocked`, as Claude writes it.
     pub status: String,
-    /// Milliseconds since the epoch, from the session's `updatedAt`.
     pub updated_ms: u64,
     pub session_id: String,
     pub cwd: String,
-    /// The conversation's own task list, as its host keeps it.
     pub tasks: Vec<thinkterm_proto::agent::AgentTask>,
 }
 
 lazy_static::lazy_static! {
     static ref CACHE: Mutex<Vec<PinnedSession>> = Mutex::new(Vec::new());
-    static ref ALL: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    static ref ALL: Mutex<Vec<CatalogEntry>> = Mutex::new(Vec::new());
     static ref STARTED: Mutex<bool> = Mutex::new(false);
 }
 
-/// The pinned conversations, newest snapshot first.
+/// The pinned conversations, their tasks loaded.
 pub(crate) fn sessions() -> Vec<PinnedSession> {
     start();
     CACHE.lock().map(|cache| cache.clone()).unwrap_or_default()
 }
 
-/// Every conversation on the pinned host, as (name, status): what the
-/// panel's picker offers.
-pub(crate) fn all_sessions() -> Vec<(String, String)> {
+/// Every conversation on the pinned host, newest first: what the picker
+/// offers.
+pub(crate) fn all_sessions() -> Vec<CatalogEntry> {
     start();
     ALL.lock().map(|all| all.clone()).unwrap_or_default()
 }
 
-/// Add or remove a conversation from the pinned list, persisted beside the
-/// other runtime state. Takes effect on the next poll.
-pub(crate) fn toggle(name: &str) {
-    let mut names = names();
-    if let Some(index) = names.iter().position(|n| n == name) {
-        names.remove(index);
+/// The pinned session ids, for the picker's ticks.
+pub(crate) fn pinned_ids() -> Vec<String> {
+    stored().into_iter().map(|(id, _)| id).collect()
+}
+
+/// Add or remove a conversation from the pinned list. Takes effect on the
+/// next snapshot.
+pub(crate) fn toggle(id: &str, name: &str) {
+    let mut pins = stored();
+    if let Some(index) = pins.iter().position(|(pinned, _)| pinned == id) {
+        pins.remove(index);
     } else {
-        names.push(name.to_string());
+        pins.push((id.to_string(), name.to_string()));
     }
-    save(&names);
-    // Clear the panel snapshot so the row appears without waiting a tick.
+    save(&pins);
     crate::agent_status::invalidate_agent_pane_cache();
     let fetched = fetch();
     if let Ok(mut cache) = CACHE.lock() {
         *cache = fetched;
-    }
-}
-
-fn store_path() -> Option<std::path::PathBuf> {
-    let home = std::env::home_dir()?;
-    Some(
-        home.join(".local")
-            .join("share")
-            .join("thinkterm")
-            .join("pinned_claude.json"),
-    )
-}
-
-/// The pinned names: the panel's own file when it exists, else the
-/// configuration's list.
-pub(crate) fn names() -> Vec<String> {
-    if let Some(path) = store_path() {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(items) = value["names"].as_array() {
-                    return items
-                        .iter()
-                        .filter_map(|item| item.as_str().map(str::to_string))
-                        .collect();
-                }
-            }
-        }
-    }
-    config::configuration().pinned_claude_sessions.names.clone()
-}
-
-fn save(names: &[String]) {
-    let Some(path) = store_path() else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let host = config::configuration()
-        .pinned_claude_sessions
-        .host
-        .clone()
-        .unwrap_or_default();
-    let value = serde_json::json!({ "host": host, "names": names });
-    if let Ok(text) = serde_json::to_string_pretty(&value) {
-        let _ = std::fs::write(path, text);
     }
 }
 
@@ -118,6 +88,10 @@ fn start() {
     std::thread::Builder::new()
         .name("pinned-claude".into())
         .spawn(|| loop {
+            let catalog = scan();
+            if let Ok(mut all) = ALL.lock() {
+                *all = catalog;
+            }
             let fetched = fetch();
             if let Ok(mut cache) = CACHE.lock() {
                 *cache = fetched;
@@ -127,109 +101,239 @@ fn start() {
         .ok();
 }
 
-fn fetch() -> Vec<PinnedSession> {
-    let config = config::configuration();
-    let pinned_names = names();
-    let host = config
+fn host() -> String {
+    config::configuration()
         .pinned_claude_sessions
         .host
-        .as_deref()
-        .unwrap_or("")
-        .trim();
-    if pinned_names.is_empty() && host.is_empty() {
-        return Vec::new();
-    }
-    let objects = if host.is_empty() {
-        local_objects()
-    } else {
-        remote_objects(host)
-    };
-
-    let mut all: Vec<(String, String)> = Vec::new();
-    let mut by_name = std::collections::HashMap::new();
-    for text in objects {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-            continue;
-        };
-        let Some(name) = value["name"].as_str() else {
-            continue;
-        };
-        // Shell panes keep session files too; the picker is about Claude.
-        if value["kind"].as_str() == Some("shell") {
-            continue;
-        }
-        all.push((
-            name.to_string(),
-            value["status"].as_str().unwrap_or_default().to_string(),
-        ));
-        by_name.insert(
-            name.to_string(),
-            PinnedSession {
-                name: name.to_string(),
-                status: value["status"].as_str().unwrap_or_default().to_string(),
-                updated_ms: value["updatedAt"].as_u64().unwrap_or(0),
-                session_id: value["sessionId"].as_str().unwrap_or_default().to_string(),
-                cwd: value["cwd"].as_str().unwrap_or_default().to_string(),
-                tasks: Vec::new(),
-            },
-        );
-    }
-
-    if let Ok(mut cache) = ALL.lock() {
-        *cache = all;
-    }
-    let mut kept: Vec<PinnedSession> = pinned_names
-        .iter()
-        .filter_map(|name| by_name.remove(name))
-        .collect();
-    if !kept.is_empty() {
-        let ids: Vec<String> = kept.iter().map(|s| s.session_id.clone()).collect();
-        let mut tasks = tasks_for(host, &ids);
-        for session in kept.iter_mut() {
-            session.tasks = tasks.remove(&session.session_id).unwrap_or_default();
-        }
-    }
-    kept
+        .clone()
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
-fn local_objects() -> Vec<String> {
-    let Some(home) = std::env::home_dir() else {
-        return Vec::new();
-    };
-    let Ok(entries) = std::fs::read_dir(home.join(".claude").join("sessions")) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+fn store_path() -> Option<std::path::PathBuf> {
+    let home = std::env::home_dir()?;
+    Some(
+        home.join(".local")
+            .join("share")
+            .join("thinkterm")
+            .join("pinned_claude.json"),
+    )
+}
+
+/// The pinned (session id, name) pairs: the panel's own file when it exists,
+/// else the configuration's names resolved against the catalogue.
+fn stored() -> Vec<(String, String)> {
+    if let Some(path) = store_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(items) = value["sessions"].as_array() {
+                    return items
+                        .iter()
+                        .filter_map(|item| {
+                            Some((
+                                item["id"].as_str()?.to_string(),
+                                item["name"].as_str().unwrap_or("").to_string(),
+                            ))
+                        })
+                        .collect();
+                }
+                if let Some(names) = value["names"].as_array() {
+                    let catalog = ALL.lock().map(|all| all.clone()).unwrap_or_default();
+                    return names
+                        .iter()
+                        .filter_map(|name| name.as_str())
+                        .filter_map(|name| {
+                            catalog
+                                .iter()
+                                .find(|entry| entry.name == name)
+                                .map(|entry| (entry.id.clone(), entry.name.clone()))
+                        })
+                        .collect();
+                }
+            }
+        }
+    }
+    config::configuration()
+        .pinned_claude_sessions
+        .names
+        .iter()
+        .map(|name| (name.clone(), name.clone()))
         .collect()
 }
 
-fn remote_objects(host: &str) -> Vec<String> {
-    let script = "for f in \"$HOME\"/.claude/sessions/*.json; do cat \"$f\"; echo; done";
-    let output = std::process::Command::new("ssh")
-        // ssh joins its trailing arguments into one remote command line:
-        // hand it the script alone and let the remote shell read it.
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=6",
-            host,
-            script,
-        ])
-        .output();
-    match output {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
+fn save(pins: &[(String, String)]) {
+    let Some(path) = store_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let sessions: Vec<serde_json::Value> = pins
+        .iter()
+        .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
+        .collect();
+    let value = serde_json::json!({ "host": host(), "sessions": sessions });
+    if let Ok(text) = serde_json::to_string_pretty(&value) {
+        let _ = std::fs::write(path, text);
     }
 }
 
+fn fetch() -> Vec<PinnedSession> {
+    let pins = stored();
+    if pins.is_empty() {
+        return Vec::new();
+    }
+    let catalog = ALL.lock().map(|all| all.clone()).unwrap_or_default();
+    let ids: Vec<String> = pins
+        .iter()
+        .map(|(id, _)| id.clone())
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut tasks = tasks_for(&host(), &ids);
+    pins.iter()
+        .filter(|(id, _)| !id.is_empty())
+        .map(|(id, name)| {
+            let entry = catalog.iter().find(|entry| &entry.id == id);
+            PinnedSession {
+                name: entry
+                    .map(|entry| entry.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| name.clone()),
+                status: entry.map(|entry| entry.status.clone()).unwrap_or_default(),
+                updated_ms: entry.map(|entry| entry.updated_ms).unwrap_or(0),
+                session_id: id.clone(),
+                cwd: entry.map(|entry| entry.cwd.clone()).unwrap_or_default(),
+                tasks: tasks.remove(id).unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
+/// One scan of the host's conversation files: transcripts for the catalogue
+/// (title, id, task count) and session files for the live status.
+fn scan() -> Vec<CatalogEntry> {
+    let host = host();
+    let Some(text) = run_python(if host.is_empty() { None } else { Some(&host) }) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut entries: Vec<CatalogEntry> = Vec::new();
+    for item in items {
+        let Some(id) = item["id"].as_str() else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let entry = CatalogEntry {
+            id: id.to_string(),
+            name: item["name"].as_str().unwrap_or_default().to_string(),
+            status: item["status"].as_str().unwrap_or_default().to_string(),
+            cwd: item["cwd"].as_str().unwrap_or_default().to_string(),
+            updated_ms: item["mtime"].as_u64().unwrap_or(0) * 1000,
+            tasks: item["tasks"].as_u64().unwrap_or(0) as usize,
+        };
+        match entries.iter_mut().find(|existing| existing.id == entry.id) {
+            Some(existing) => {
+                if !entry.status.is_empty() {
+                    existing.status = entry.status;
+                }
+                if existing.name.is_empty() {
+                    existing.name = entry.name;
+                }
+            }
+            None => entries.push(entry),
+        }
+    }
+    entries.retain(|entry| !entry.name.is_empty() || entry.tasks > 0);
+    for entry in entries.iter_mut() {
+        if entry.name.is_empty() {
+            let short = &entry.id[..8.min(entry.id.len())];
+            entry.name = format!("未命名 · {short}");
+        }
+    }
+    entries.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    entries
+}
+
+const SCAN: &str = r#"
+import glob, json, os
+home = os.path.expanduser('~')
+found = {}
+for path in glob.glob(home + '/.claude/projects/*/*.jsonl'):
+    sid = os.path.basename(path)[:-6]
+    name = ''
+    try:
+        with open(path) as handle:
+            for _ in range(4):
+                line = handle.readline()
+                if not line:
+                    break
+                try:
+                    record = json.loads(line)
+                except Exception:
+                    continue
+                if record.get('customTitle'):
+                    name = record['customTitle']
+                elif record.get('aiTitle') and not name:
+                    name = record['aiTitle']
+    except Exception:
+        pass
+    tasks = len(glob.glob(home + '/.claude/tasks/' + sid + '/*.json'))
+    found[sid] = {'id': sid, 'name': name, 'status': '', 'cwd': '',
+                  'tasks': tasks, 'mtime': int(os.path.getmtime(path))}
+for path in glob.glob(home + '/.claude/sessions/*.json'):
+    try:
+        record = json.load(open(path))
+    except Exception:
+        continue
+    sid = record.get('sessionId') or ''
+    if not sid:
+        continue
+    entry = found.setdefault(sid, {'id': sid, 'name': '', 'status': '', 'cwd': '',
+                                   'tasks': 0, 'mtime': 0})
+    if record.get('kind') != 'shell':
+        entry['status'] = record.get('status') or entry['status']
+    entry['name'] = record.get('name') or entry['name']
+    entry['cwd'] = record.get('cwd') or entry['cwd']
+    entry['mtime'] = max(entry['mtime'], int(os.path.getmtime(path)))
+print(json.dumps(list(found.values())))
+"#;
+
+fn run_python(host: Option<&str>) -> Option<String> {
+    let output = match host {
+        Some(host) => {
+            // ssh joins its trailing arguments into one remote command
+            // line, so the script must arrive as a single quoted word.
+            let quoted = format!("'{}'", SCAN.replace('\'', "'\\''"));
+            std::process::Command::new("ssh")
+                .args([
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ConnectTimeout=6",
+                    host,
+                    &format!("python3 -c {quoted}"),
+                ])
+                .output()
+                .ok()?
+        }
+        None => std::process::Command::new("python3")
+            .args(["-c", SCAN])
+            .output()
+            .ok()?,
+    };
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).to_string())
+}
 
 /// The task lists of the named sessions, by session id.
 fn tasks_for(
@@ -243,10 +347,7 @@ fn tasks_for(
     }
     let script = format!(
         "for d in {}; do echo \"D $d\"; for f in \"$HOME\"/.claude/tasks/$d/*.json; do cat \"$f\" 2>/dev/null; echo; done; done",
-        ids.iter()
-            .map(|id| format!("{}", id))
-            .collect::<Vec<_>>()
-            .join(" ")
+        ids.join(" ")
     );
     let output = if host.is_empty() {
         std::process::Command::new("sh").arg("-c").arg(&script).output()
@@ -275,10 +376,13 @@ fn tasks_for(
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
-        result.entry(current.clone()).or_insert_with(Vec::new).push(AgentTask {
-            subject: value["subject"].as_str().unwrap_or_default().to_string(),
-            status: value["status"].as_str().unwrap_or_default().to_string(),
-        });
+        result
+            .entry(current.clone())
+            .or_insert_with(Vec::new)
+            .push(AgentTask {
+                subject: value["subject"].as_str().unwrap_or_default().to_string(),
+                status: value["status"].as_str().unwrap_or_default().to_string(),
+            });
     }
     result
 }

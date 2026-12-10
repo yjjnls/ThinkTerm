@@ -1670,21 +1670,25 @@ impl TermWindow {
         use window::{ContextMenuIcon, ContextMenuItem};
 
         self.begin_context_menu_application_actions();
-        let pinned = crate::agent_status::pinned::names();
+        let pinned = crate::agent_status::pinned::pinned_ids();
         let sessions = crate::agent_status::pinned::all_sessions();
         let mut items: Vec<ContextMenuItem> = Vec::new();
-        for (name, status) in sessions {
-            let label = if status.is_empty() {
-                name.clone()
+        for entry in sessions {
+            let state = if entry.status.is_empty() {
+                format!("{} 项", entry.tasks)
             } else {
-                format!("{name} · {status}")
+                entry.status.clone()
             };
-            let checked = pinned.iter().any(|pinned| pinned == &name);
+            let label = format!("{} · {state}", entry.name);
+            let checked = pinned.iter().any(|id| id == &entry.id);
             items.push(
                 self.context_menu_application_item_with_icon(
                     label,
                     ContextMenuIcon::Pin,
-                    Action::TogglePinnedClaudeSession(name),
+                    Action::TogglePinnedClaudeSession {
+                        id: entry.id.clone(),
+                        name: entry.name.clone(),
+                    },
                     true,
                 )
                 .checked(checked),

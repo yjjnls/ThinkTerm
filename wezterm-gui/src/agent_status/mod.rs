@@ -298,7 +298,7 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
         };
         let state = match session.status.as_str() {
             "working" => AgentState::Working,
-            "blocked" => AgentState::Blocked,
+            "blocked" | "waiting" => AgentState::Blocked,
             "error" => AgentState::Error,
             _ => AgentState::Idle,
         };

@@ -488,8 +488,11 @@ impl crate::TermWindow {
             crate::termwindow::ContextMenuApplicationAction::ToggleAgentsMachineFilter(key) => {
                 self.toggle_agents_machine_filter(key);
             }
-            crate::termwindow::ContextMenuApplicationAction::TogglePinnedClaudeSession(name) => {
-                crate::agent_status::pinned::toggle(&name);
+            crate::termwindow::ContextMenuApplicationAction::TogglePinnedClaudeSession {
+                id,
+                name,
+            } => {
+                crate::agent_status::pinned::toggle(&id, &name);
             }
             crate::termwindow::ContextMenuApplicationAction::SetAgentsGroupBy(group_by) => {
                 self.set_agents_group_by(group_by);
