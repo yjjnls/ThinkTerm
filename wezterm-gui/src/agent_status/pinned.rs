@@ -154,11 +154,18 @@ fn stored() -> Vec<(String, String)> {
             }
         }
     }
+    // Configured names reach the catalogue by name: a name is not an id.
+    let catalog = ALL.lock().map(|all| all.clone()).unwrap_or_default();
     config::configuration()
         .pinned_claude_sessions
         .names
         .iter()
-        .map(|name| (name.clone(), name.clone()))
+        .filter_map(|name| {
+            catalog
+                .iter()
+                .find(|entry| &entry.name == name)
+                .map(|entry| (entry.id.clone(), entry.name.clone()))
+        })
         .collect()
 }
 

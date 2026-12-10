@@ -291,10 +291,30 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
             .iter()
             .filter(|task| task.status == "completed")
             .count();
+        let state_label = match session.status.as_str() {
+            "working" => "运行中",
+            "waiting" => "待输入",
+            "blocked" => "阻塞",
+            "idle" => "空闲",
+            "" => "已结束",
+            other => other,
+        };
+        let age = {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            match now.saturating_sub(session.updated_ms) / 1000 {
+                0..=59 => String::new(),
+                secs @ 60..=3599 => format!(" · {} 分钟前", secs / 60),
+                secs @ 3600..=86399 => format!(" · {} 小时前", secs / 3600),
+                secs => format!(" · {} 天前", secs / 86400),
+            }
+        };
         let place = if session.tasks.is_empty() {
-            session.cwd.clone()
+            format!("{state_label}{age}")
         } else {
-            format!("{working} 进行中 · {done} 完成")
+            format!("{state_label} · {working} 进行中 · {done} 完成{age}")
         };
         let state = match session.status.as_str() {
             "working" => AgentState::Working,
