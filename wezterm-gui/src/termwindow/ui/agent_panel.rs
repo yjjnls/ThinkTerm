@@ -876,6 +876,30 @@ impl TermWindow {
                 line_y += cell_height + line_gap;
             }
 
+            // The task list comes from the agent's files, not its OSC
+            // report: draw it whether or not a report has arrived.
+            let sub_icon = (cell_height * 4 / 5).max(1);
+            let sub_text_gap = sub_icon + self.ui_px(SIDEBAR_ICON_GAP) / 2;
+            self.paint_agent_todos(
+                layers,
+                ui_font,
+                ui_metrics,
+                agent,
+                &layout,
+                content_x,
+                content_width,
+                text_x,
+                text_right,
+                sub_text_gap,
+                sub_icon,
+                &mut line_y,
+                cell_height,
+                line_gap,
+                muted_fg,
+                chrome.accent,
+                band.visible_y,
+                band.visible_height,
+            )?;
             let Some(report) = agent.report.as_ref() else {
                 continue;
             };
@@ -896,8 +920,6 @@ impl TermWindow {
                 }
                 line_y += bar_height + line_gap;
             }
-            let sub_icon = (cell_height * 4 / 5).max(1);
-            let sub_text_gap = sub_icon + self.ui_px(SIDEBAR_ICON_GAP) / 2;
             // An open list's guide drops from just under the chevron.
             let guide_top = line_y + (cell_height.saturating_sub(sub_icon)) / 2 + sub_icon;
             if layout.subtask_count > 0 {
@@ -1064,76 +1086,6 @@ impl TermWindow {
             }
             // The agent's own task list. Claude keeps it on disk, so this
             // is the one place completed steps still show.
-            if layout.todo_count > 0 && visible(line_y, cell_height) {
-                let hit_top = line_y.max(band.visible_y);
-                let hit_bottom = (line_y + cell_height + line_gap)
-                    .min(band.visible_y + band.visible_height);
-                if hit_bottom > hit_top {
-                    self.ui_items.push(UIItem {
-                        x: content_x,
-                        y: hit_top,
-                        width: content_width,
-                        height: hit_bottom - hit_top,
-                        item_type: UIItemType::RightSidebarAgent(
-                            AgentPanelAction::ToggleTodos(agent.pane_id),
-                        ),
-                    });
-                }
-                let chevron = if layout.more_todos > 0 {
-                    SvgIcon::ChevronRight
-                } else {
-                    SvgIcon::ChevronDown
-                };
-                let icon_y = line_y + (cell_height.saturating_sub(sub_icon)) / 2;
-                self.paint_sidebar_icon(layers, chevron, text_x, icon_y, sub_icon, muted_fg)?;
-                let line = format!("待办 {}", layout.todo_count);
-                self.paint_agent_text(
-                    layers,
-                    ui_font,
-                    ui_metrics,
-                    &line,
-                    text_x + sub_text_gap,
-                    line_y,
-                    text_right.saturating_sub(text_x),
-                    muted_fg,
-                )?;
-                line_y += cell_height + line_gap;
-            }
-            for task in agent.tasks.iter().take(layout.todos) {
-                if visible(line_y, cell_height) {
-                    let (glyph, color) = match task.status.as_str() {
-                        "completed" => ("✓", muted_fg),
-                        "in_progress" => ("●", chrome.accent),
-                        _ => ("○", muted_fg),
-                    };
-                    let line = format!("{glyph} {}", task.subject);
-                    self.paint_agent_text(
-                        layers,
-                        ui_font,
-                        ui_metrics,
-                        &line,
-                        text_x + sub_text_gap,
-                        line_y,
-                        text_right.saturating_sub(text_x + sub_text_gap),
-                        color,
-                    )?;
-                }
-                line_y += cell_height + line_gap;
-            }
-            if layout.more_todos > 0 && visible(line_y, cell_height) {
-                let line = format!("还有 {} 项", layout.more_todos);
-                self.paint_agent_text(
-                    layers,
-                    ui_font,
-                    ui_metrics,
-                    &line,
-                    list_x,
-                    line_y,
-                    text_right.saturating_sub(list_x),
-                    muted_fg,
-                )?;
-                line_y += cell_height + line_gap;
-            }
         }
 
         let scrolled = max_scroll > 0.0 && scroll > 0.0;
@@ -1223,6 +1175,105 @@ impl TermWindow {
 
     /// One line of the panel in one colour. See `paint_agent_text_with`.
     #[allow(clippy::too_many_arguments)]
+    /// The agent's own task list, under its row. Drawn whether or not an
+    /// OSC report came: the list lives in the agent's files.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_agent_todos(
+        &mut self,
+        layers: &mut TripleLayerQuadAllocator,
+        font: &Rc<LoadedFont>,
+        metrics: RenderMetrics,
+        agent: &agent_status::AgentPaneStatus,
+        layout: &AgentRowLayout,
+        content_x: usize,
+        content_width: usize,
+        text_x: usize,
+        text_right: usize,
+        sub_text_gap: usize,
+        sub_icon: usize,
+        line_y: &mut usize,
+        cell_height: usize,
+        line_gap: usize,
+        muted_fg: LinearRgba,
+        accent: LinearRgba,
+        visible_y: usize,
+        visible_height: usize,
+    ) -> anyhow::Result<()> {
+        let visible = |y: usize, height: usize| {
+            y + height > visible_y && y < visible_y + visible_height
+        };
+        if layout.todo_count > 0 && visible(*line_y, cell_height) {
+            let hit_top = (*line_y).max(visible_y);
+            let hit_bottom = (*line_y + cell_height + line_gap).min(visible_y + visible_height);
+            if hit_bottom > hit_top {
+                self.ui_items.push(UIItem {
+                    x: content_x,
+                    y: hit_top,
+                    width: content_width,
+                    height: hit_bottom - hit_top,
+                    item_type: UIItemType::RightSidebarAgent(
+                        AgentPanelAction::ToggleTodos(agent.pane_id),
+                    ),
+                });
+            }
+            let chevron = if layout.more_todos > 0 {
+                SvgIcon::ChevronRight
+            } else {
+                SvgIcon::ChevronDown
+            };
+            let icon_y = *line_y + (cell_height.saturating_sub(sub_icon)) / 2;
+            self.paint_sidebar_icon(layers, chevron, text_x, icon_y, sub_icon, muted_fg)?;
+            let line = format!("待办 {}", layout.todo_count);
+            self.paint_agent_text(
+                layers,
+                font,
+                metrics,
+                &line,
+                text_x + sub_text_gap,
+                *line_y,
+                text_right.saturating_sub(text_x),
+                muted_fg,
+            )?;
+            *line_y += cell_height + line_gap;
+        }
+        for task in agent.tasks.iter().take(layout.todos) {
+            if visible(*line_y, cell_height) {
+                let (glyph, color) = match task.status.as_str() {
+                    "completed" => ("✓", muted_fg),
+                    "in_progress" => ("●", accent),
+                    _ => ("○", muted_fg),
+                };
+                let line = format!("{glyph} {}", task.subject);
+                self.paint_agent_text(
+                    layers,
+                    font,
+                    metrics,
+                    &line,
+                    text_x + sub_text_gap,
+                    *line_y,
+                    text_right.saturating_sub(text_x + sub_text_gap),
+                    color,
+                )?;
+            }
+            *line_y += cell_height + line_gap;
+        }
+        if layout.more_todos > 0 && visible(*line_y, cell_height) {
+            let line = format!("还有 {} 项", layout.more_todos);
+            self.paint_agent_text(
+                layers,
+                font,
+                metrics,
+                &line,
+                text_x + sub_text_gap,
+                *line_y,
+                text_right.saturating_sub(text_x + sub_text_gap),
+                muted_fg,
+            )?;
+            *line_y += cell_height + line_gap;
+        }
+        Ok(())
+    }
+
     pub(crate) fn paint_agent_text(
         &self,
         layers: &mut TripleLayerQuadAllocator,
@@ -2274,18 +2325,25 @@ impl AgentRowLayout {
     ) -> Self {
         let worktree = agent.worktree.is_some();
         let base_height = base_height + if worktree { line } else { 0 };
+        // The task list is read from the agent's own files, not from its
+        // OSC report: it shows whether or not a report has arrived.
+        let todo_count = if show.subtasks { agent.tasks.len() } else { 0 };
+        let todos = todo_count.min(if open_todos { AGENT_TODOS_SHOWN } else { 3 });
+        let more_todos = todo_count - todos;
+        let tasks_height =
+            (usize::from(todo_count > 0) + todos + usize::from(more_todos > 0)) * line;
         let Some(report) = agent.report.as_ref() else {
             return Self {
-                height: base_height,
+                height: base_height + tasks_height,
                 message: false,
                 worktree,
                 progress: None,
                 subtask_count: 0,
                 subtasks: 0,
                 more_subtasks: 0,
-                todo_count: 0,
-                todos: 0,
-                more_todos: 0,
+                todo_count,
+                todos,
+                more_todos,
             };
         };
         let message = (show.description && report.msg.is_some())
@@ -2299,15 +2357,11 @@ impl AgentRowLayout {
         let listed = if open { subtask_count } else { 0 };
         let subtasks = listed.min(AGENT_SUBTASKS_SHOWN);
         let more_subtasks = listed - subtasks;
-        let todo_count = if show.subtasks { agent.tasks.len() } else { 0 };
-        // Opened, the whole list; folded, its first few.
-        let todos = todo_count.min(if open_todos { AGENT_TODOS_SHOWN } else { 3 });
-        let more_todos = todo_count - todos;
         let height = base_height
             + if message { line } else { 0 }
             + if progress.is_some() { bar } else { 0 }
             + (usize::from(subtask_count > 0) + subtasks + usize::from(more_subtasks > 0)) * line
-            + (usize::from(todo_count > 0) + todos + usize::from(more_todos > 0)) * line;
+            + tasks_height;
         Self {
             height,
             message,

@@ -1033,6 +1033,54 @@ fn claude_tasks(pane: &dyn Pane) -> Vec<AgentTask> {
             return read_tasks(&home, &session);
         }
     }
+    // A background session attaches from a client pane: the pid in
+    // sessions/ is the daemon's, not the pane's. The session's own name is
+    // what the pane titles itself with, so match on that.
+    {
+        // The title carries the program's progress glyph ("◐ sandbox-mvm"):
+        // drop leading decoration before matching a session name.
+        let title = pane.get_title();
+        let title = title.trim();
+        let title = title
+            .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .trim();
+        let cwd_norm = cwd.to_string_lossy();
+        let cwd_norm = cwd_norm.trim_end_matches('/');
+        if !title.is_empty() {
+            if let Ok(entries) = std::fs::read_dir(home.join(".claude").join("sessions")) {
+                let mut best: Option<(SystemTime, String)> = None;
+                for entry in entries.flatten() {
+                    let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                        continue;
+                    };
+                    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+                        continue;
+                    };
+                    if value["name"].as_str() != Some(title) {
+                        continue;
+                    }
+                    let session_cwd = value["cwd"].as_str().unwrap_or_default();
+                    if session_cwd.trim_end_matches('/') != cwd_norm {
+                        continue;
+                    }
+                    let Some(session) = value["sessionId"].as_str() else {
+                        continue;
+                    };
+                    let changed = entry
+                        .metadata()
+                        .ok()
+                        .and_then(|meta| meta.modified().ok())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    if best.as_ref().is_none_or(|(then, _)| changed > *then) {
+                        best = Some((changed, session.to_string()));
+                    }
+                }
+                if let Some((_, session)) = best {
+                    return read_tasks(&home, &session);
+                }
+            }
+        }
+    }
     let newest = std::fs::read_dir(&projects).ok().and_then(|entries| {
         entries
             .flatten()
