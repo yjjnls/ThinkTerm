@@ -46,6 +46,8 @@ pub enum AgentPanelAction {
     /// Open or fold the sub-task list of the agent in this pane. Folded
     /// is the default: one line that counts them.
     ToggleSubtasks(PaneId),
+    /// Fold or open the agent's own task list.
+    ToggleTodos(PaneId),
     /// The toolbar button that opens the view menu: what to show, how to
     /// group and order it, and which parts of a report to show.
     ViewOptions,

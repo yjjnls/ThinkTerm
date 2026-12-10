@@ -3840,6 +3840,8 @@ pub struct TermWindow {
     /// the default. Each new status snapshot the panel paints drops the ones
     /// with no sub-tasks left, so the next batch starts folded again.
     right_sidebar_agents_open_subtasks: HashSet<PaneId>,
+    /// Which agents have their own task list opened out.
+    right_sidebar_agents_open_todos: HashSet<PaneId>,
     /// What each agent's description was cut to, so a description that does
     /// not fit is cut and measured once rather than every frame. Each new
     /// status snapshot the panel paints drops the agents that have gone.
@@ -5811,6 +5813,7 @@ impl TermWindow {
             right_sidebar_mode: RightSidebarMode::initial(),
             right_sidebar_agents_scroll: 0.0,
             right_sidebar_agents_open_subtasks: HashSet::new(),
+            right_sidebar_agents_open_todos: HashSet::new(),
             right_sidebar_agents_fitted: HashMap::new(),
             right_sidebar_agents_list: None,
             right_sidebar_agents_painted: false,
