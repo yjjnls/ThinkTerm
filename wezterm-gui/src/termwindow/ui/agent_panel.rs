@@ -46,7 +46,7 @@ const AGENT_ROW_EXTRA_INSET: usize = 6;
 /// Sub-task lines a row shows before it says how many more there are.
 const AGENT_SUBTASKS_SHOWN: usize = 5;
 /// How many of the agent's own tasks the panel lists before counting the rest.
-const AGENT_TODOS_SHOWN: usize = 8;
+const AGENT_TODOS_SHOWN: usize = 64;
 
 impl TermWindow {
     /// The strip above the list: one row holding the status line and the
@@ -1062,27 +1062,6 @@ impl TermWindow {
             // The agent's own task list. Claude keeps it on disk, so this
             // is the one place completed steps still show.
             if layout.todo_count > 0 && visible(line_y, cell_height) {
-                let hit_top = line_y.max(band.visible_y);
-                let hit_bottom = (line_y + cell_height + line_gap)
-                    .min(band.visible_y + band.visible_height);
-                if hit_bottom > hit_top {
-                    self.ui_items.push(UIItem {
-                        x: content_x,
-                        y: hit_top,
-                        width: content_width,
-                        height: hit_bottom - hit_top,
-                        item_type: UIItemType::RightSidebarAgent(
-                            AgentPanelAction::ToggleSubtasks(agent.pane_id),
-                        ),
-                    });
-                }
-                let chevron = if layout.more_todos > 0 && layout.todos <= 3 {
-                    SvgIcon::ChevronRight
-                } else {
-                    SvgIcon::ChevronDown
-                };
-                let icon_y = line_y + (cell_height.saturating_sub(sub_icon)) / 2;
-                self.paint_sidebar_icon(layers, chevron, text_x, icon_y, sub_icon, muted_fg)?;
                 let line = format!("待办 {}", layout.todo_count);
                 self.paint_agent_text(
                     layers,
@@ -2285,8 +2264,9 @@ impl AgentRowLayout {
         let subtasks = listed.min(AGENT_SUBTASKS_SHOWN);
         let more_subtasks = listed - subtasks;
         let todo_count = if show.subtasks { agent.tasks.len() } else { 0 };
-        // Folded, the list shows its first few; opened, the rest.
-        let todos = todo_count.min(if open { AGENT_TODOS_SHOWN } else { 3 });
+        // The agent's whole list, one line each: folding it fought with the
+        // sub-task fold and hid work the panel exists to show.
+        let todos = todo_count.min(AGENT_TODOS_SHOWN);
         let more_todos = todo_count - todos;
         let height = base_height
             + if message { line } else { 0 }

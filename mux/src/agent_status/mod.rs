@@ -1003,13 +1003,34 @@ fn claude_tasks(pane: &dyn Pane) -> Vec<AgentTask> {
     // names the session that pid belongs to, which is what keeps two
     // sessions in the same directory apart.
     if let Some(pgid) = pane.foreground_process_group() {
-        let direct = home.join(".claude").join("sessions").join(format!("{pgid}.json"));
-        if let Ok(text) = std::fs::read_to_string(&direct) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(session) = value["sessionId"].as_str() {
-                    return read_tasks(&home, session);
+        use std::collections::HashMap as Map;
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        lazy_static::lazy_static! {
+            static ref SESSION_CACHE: Mutex<Map<u32, (Instant, Option<String>)>> =
+                Mutex::new(Map::new());
+        }
+        const SESSION_TTL: Duration = Duration::from_secs(2);
+        let cached = SESSION_CACHE
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&pgid).cloned());
+        let session = match cached {
+            Some((at, session)) if at.elapsed() < SESSION_TTL => session,
+            _ => {
+                let direct = home.join(".claude").join("sessions").join(format!("{pgid}.json"));
+                let found = std::fs::read_to_string(&direct)
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .and_then(|value| value["sessionId"].as_str().map(str::to_string));
+                if let Ok(mut cache) = SESSION_CACHE.lock() {
+                    cache.insert(pgid, (Instant::now(), found.clone()));
                 }
+                found
             }
+        };
+        if let Some(session) = session {
+            return read_tasks(&home, &session);
         }
     }
     let newest = std::fs::read_dir(&projects).ok().and_then(|entries| {
