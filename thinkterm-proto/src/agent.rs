@@ -52,6 +52,18 @@ pub struct AgentStatus {
     pub ended: bool,
     /// What the program said about itself with OSC 7501, when it did.
     pub report: Option<ProgramReport>,
+    /// The agent's own task list, when the host keeps one on disk: Claude
+    /// Code writes `~/.claude/tasks/<session>/<n>.json` per task.
+    #[serde(default)]
+    pub tasks: Vec<AgentTask>,
+}
+
+/// One task of an agent's own list, as it keeps it on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+pub struct AgentTask {
+    pub subject: String,
+    /// `pending`, `in_progress`, `completed`, as the agent writes it.
+    pub status: String,
 }
 
 /// A program's own account of itself (OSC 7501), as the owning mux read it
