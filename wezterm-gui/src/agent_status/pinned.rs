@@ -270,12 +270,18 @@ fn scan() -> Vec<CatalogEntry> {
 }
 
 const SCAN: &str = r#"
-import glob, json, os
+import glob, json, os, re
 home = os.path.expanduser('~')
 found = {}
 for path in glob.glob(home + '/.claude/projects/*/*.jsonl'):
     sid = os.path.basename(path)[:-6]
     name = ''
+    # The session's own directory keeps the title the user gave it.
+    try:
+        with open(os.path.join(os.path.dirname(path), sid, 'custom-title.json')) as handle:
+            name = json.load(handle).get('customTitle') or ''
+    except Exception:
+        pass
     try:
         with open(path) as handle:
             for _ in range(4):
@@ -286,12 +292,14 @@ for path in glob.glob(home + '/.claude/projects/*/*.jsonl'):
                     record = json.loads(line)
                 except Exception:
                     continue
-                if record.get('customTitle'):
+                if record.get('customTitle') and not name:
                     name = record['customTitle']
                 elif record.get('aiTitle') and not name:
                     name = record['aiTitle']
     except Exception:
         pass
+    # The title may carry the branch glyph; the picker lists plain names.
+    name = re.sub(r"\s*[^\w\s]+$", "", name).strip()
     tasks = len(glob.glob(home + '/.claude/tasks/' + sid + '/*.json'))
     found[sid] = {'id': sid, 'name': name, 'status': '', 'cwd': '',
                   'tasks': tasks, 'mtime': int(os.path.getmtime(path))}
@@ -343,6 +351,9 @@ fn run_python(host: Option<&str>) -> Option<String> {
 }
 
 /// The task lists of the named sessions, by session id.
+///
+/// The task files are pretty-printed JSON, so the host compacts each one
+/// before it reaches us: one line per task, preceded by `D <session>`.
 fn tasks_for(
     host: &str,
     ids: &[String],
@@ -353,14 +364,35 @@ fn tasks_for(
         return result;
     }
     let script = format!(
-        "for d in {}; do echo \"D $d\"; for f in \"$HOME\"/.claude/tasks/$d/*.json; do cat \"$f\" 2>/dev/null; echo; done; done",
-        ids.join(" ")
+        r#"
+import glob, json, os
+home = os.path.expanduser('~')
+for sid in {}:
+    print('D', sid)
+    for path in sorted(glob.glob(home + '/.claude/tasks/' + sid + '/*.json')):
+        try:
+            with open(path) as handle:
+                print(json.dumps(json.load(handle)))
+        except Exception:
+            pass
+"#,
+        serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string())
     );
     let output = if host.is_empty() {
-        std::process::Command::new("sh").arg("-c").arg(&script).output()
+        std::process::Command::new("python3")
+            .args(["-c", &script])
+            .output()
     } else {
+        let quoted = format!("'{}'", script.replace('\'', "'\\''"));
         std::process::Command::new("ssh")
-            .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", host, &script])
+            .args([
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=6",
+                host,
+                &format!("python3 -c {quoted}"),
+            ])
             .output()
     };
     let Ok(output) = output else {
