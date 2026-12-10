@@ -713,6 +713,9 @@ pub(crate) enum ContextMenuApplicationAction {
     /// Agents panel view menu: show or hide the agents on this machine, by
     /// `workspace_threads::thread_for_window`.
     ToggleAgentsMachineFilter(String),
+    /// Agents panel pin menu: keep this Claude conversation in view, or stop
+    /// keeping it.
+    TogglePinnedClaudeSession(String),
     SetAgentsGroupBy(crate::native_settings::AgentsGroupBy),
     SetAgentsSortBy(crate::native_settings::AgentsSortBy),
     /// Agents panel view menu: one part of programs' status reports, shown

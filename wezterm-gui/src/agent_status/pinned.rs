@@ -25,6 +25,7 @@ pub(crate) struct PinnedSession {
 
 lazy_static::lazy_static! {
     static ref CACHE: Mutex<Vec<PinnedSession>> = Mutex::new(Vec::new());
+    static ref ALL: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
     static ref STARTED: Mutex<bool> = Mutex::new(false);
 }
 
@@ -32,6 +33,77 @@ lazy_static::lazy_static! {
 pub(crate) fn sessions() -> Vec<PinnedSession> {
     start();
     CACHE.lock().map(|cache| cache.clone()).unwrap_or_default()
+}
+
+/// Every conversation on the pinned host, as (name, status): what the
+/// panel's picker offers.
+pub(crate) fn all_sessions() -> Vec<(String, String)> {
+    start();
+    ALL.lock().map(|all| all.clone()).unwrap_or_default()
+}
+
+/// Add or remove a conversation from the pinned list, persisted beside the
+/// other runtime state. Takes effect on the next poll.
+pub(crate) fn toggle(name: &str) {
+    let mut names = names();
+    if let Some(index) = names.iter().position(|n| n == name) {
+        names.remove(index);
+    } else {
+        names.push(name.to_string());
+    }
+    save(&names);
+    // Clear the panel snapshot so the row appears without waiting a tick.
+    crate::agent_status::invalidate_agent_pane_cache();
+    let fetched = fetch();
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = fetched;
+    }
+}
+
+fn store_path() -> Option<std::path::PathBuf> {
+    let home = std::env::home_dir()?;
+    Some(
+        home.join(".local")
+            .join("share")
+            .join("thinkterm")
+            .join("pinned_claude.json"),
+    )
+}
+
+/// The pinned names: the panel's own file when it exists, else the
+/// configuration's list.
+pub(crate) fn names() -> Vec<String> {
+    if let Some(path) = store_path() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(items) = value["names"].as_array() {
+                    return items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect();
+                }
+            }
+        }
+    }
+    config::configuration().pinned_claude_sessions.names.clone()
+}
+
+fn save(names: &[String]) {
+    let Some(path) = store_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let host = config::configuration()
+        .pinned_claude_sessions
+        .host
+        .clone()
+        .unwrap_or_default();
+    let value = serde_json::json!({ "host": host, "names": names });
+    if let Ok(text) = serde_json::to_string_pretty(&value) {
+        let _ = std::fs::write(path, text);
+    }
 }
 
 fn start() {
@@ -57,17 +129,23 @@ fn start() {
 
 fn fetch() -> Vec<PinnedSession> {
     let config = config::configuration();
-    let pinned = &config.pinned_claude_sessions;
-    if pinned.names.is_empty() {
+    let pinned_names = names();
+    let host = config
+        .pinned_claude_sessions
+        .host
+        .as_deref()
+        .unwrap_or("")
+        .trim();
+    if pinned_names.is_empty() && host.is_empty() {
         return Vec::new();
     }
-    let host = pinned.host.as_deref().unwrap_or("").trim();
     let objects = if host.is_empty() {
         local_objects()
     } else {
         remote_objects(host)
     };
 
+    let mut all: Vec<(String, String)> = Vec::new();
     let mut by_name = std::collections::HashMap::new();
     for text in objects {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -76,6 +154,14 @@ fn fetch() -> Vec<PinnedSession> {
         let Some(name) = value["name"].as_str() else {
             continue;
         };
+        // Shell panes keep session files too; the picker is about Claude.
+        if value["kind"].as_str() == Some("shell") {
+            continue;
+        }
+        all.push((
+            name.to_string(),
+            value["status"].as_str().unwrap_or_default().to_string(),
+        ));
         by_name.insert(
             name.to_string(),
             PinnedSession {
@@ -89,8 +175,10 @@ fn fetch() -> Vec<PinnedSession> {
         );
     }
 
-    let mut kept: Vec<PinnedSession> = pinned
-        .names
+    if let Ok(mut cache) = ALL.lock() {
+        *cache = all;
+    }
+    let mut kept: Vec<PinnedSession> = pinned_names
         .iter()
         .filter_map(|name| by_name.remove(name))
         .collect();

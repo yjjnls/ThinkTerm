@@ -50,6 +50,8 @@ pub enum AgentPanelAction {
     ToggleSubtasks(PaneId),
     /// Fold or open the agent's own task list.
     ToggleTodos(PaneId),
+    /// Open the picker of conversations the panel keeps in view.
+    PinMenu,
     /// The toolbar button that opens the view menu: what to show, how to
     /// group and order it, and which parts of a report to show.
     ViewOptions,

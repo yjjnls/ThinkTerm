@@ -95,6 +95,18 @@ impl TermWindow {
         // The view menu, at the right edge: what to show, how to group and
         // order it, which parts of a report to show, and the rules reload.
         let view_x = content_x + content_width.saturating_sub(button_size);
+        let pin_x = view_x.saturating_sub(button_size + self.ui_px(SIDEBAR_ICON_GAP));
+        self.paint_files_preview_header_icon_button(
+            layers,
+            chrome,
+            foreground,
+            muted_fg,
+            pin_x,
+            content_top,
+            button_size,
+            SvgIcon::Pin,
+            UIItemType::RightSidebarAgent(AgentPanelAction::PinMenu),
+        )?;
         self.paint_files_preview_header_icon_button(
             layers,
             chrome,
@@ -127,7 +139,7 @@ impl TermWindow {
         }
         let text_x = content_x + self.ui_px(SIDEBAR_INSET);
         let text_y = content_top + (button_height.saturating_sub(cell_height)) / 2;
-        let text_width = view_x
+        let text_width = pin_x
             .saturating_sub(self.ui_px(SIDEBAR_ICON_GAP))
             .saturating_sub(text_x);
         self.paint_agent_text(
@@ -1605,6 +1617,14 @@ impl TermWindow {
                     self.right_sidebar_agents_open_todos.insert(pane_id);
                 }
             }
+            AgentPanelAction::PinMenu => {
+                let coords = window::Point::new(
+                    item.x as isize,
+                    item.y.saturating_add(item.height) as isize,
+                );
+                let items = self.pinned_sessions_menu_items();
+                self.show_term_context_menu(context, coords, items);
+            }
             AgentPanelAction::ViewOptions => {
                 let coords = window::Point::new(
                     item.x as isize,
@@ -1643,6 +1663,42 @@ impl TermWindow {
     /// more than one), how to group and order it, and which parts of a
     /// program's report to show, ticked and without icons -- and reloading
     /// the detection rules.
+    /// The picker behind the panel's pin button: every Claude conversation
+    /// on the pinned host, ticked when the panel keeps it in view.
+    fn pinned_sessions_menu_items(&mut self) -> Vec<window::ContextMenuItem> {
+        use crate::termwindow::ContextMenuApplicationAction as Action;
+        use window::{ContextMenuIcon, ContextMenuItem};
+
+        self.begin_context_menu_application_actions();
+        let pinned = crate::agent_status::pinned::names();
+        let sessions = crate::agent_status::pinned::all_sessions();
+        let mut items: Vec<ContextMenuItem> = Vec::new();
+        for (name, status) in sessions {
+            let label = if status.is_empty() {
+                name.clone()
+            } else {
+                format!("{name} · {status}")
+            };
+            let checked = pinned.iter().any(|pinned| pinned == &name);
+            items.push(
+                self.context_menu_application_item_with_icon(
+                    label,
+                    ContextMenuIcon::Pin,
+                    Action::TogglePinnedClaudeSession(name),
+                    true,
+                )
+                .checked(checked),
+            );
+        }
+        if items.is_empty() {
+            items.push(self.context_menu_application_item(
+                "没有可固定的会话（检查 host 与 ssh 连通）",
+                Action::ReloadAgentRules,
+            ));
+        }
+        items
+    }
+
     fn agents_view_options_menu_items(&mut self) -> Vec<window::ContextMenuItem> {
         use crate::native_settings::{AgentStatusPart, AgentsGroupBy, AgentsSortBy};
         use crate::termwindow::ContextMenuApplicationAction as Action;
