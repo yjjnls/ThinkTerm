@@ -999,6 +999,19 @@ fn claude_tasks(pane: &dyn Pane) -> Vec<AgentTask> {
         }
     }
 
+    // The pane's foreground leader is the agent itself: ~/.claude/sessions
+    // names the session that pid belongs to, which is what keeps two
+    // sessions in the same directory apart.
+    if let Some(pgid) = pane.foreground_process_group() {
+        let direct = home.join(".claude").join("sessions").join(format!("{pgid}.json"));
+        if let Ok(text) = std::fs::read_to_string(&direct) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(session) = value["sessionId"].as_str() {
+                    return read_tasks(&home, session);
+                }
+            }
+        }
+    }
     let newest = std::fs::read_dir(&projects).ok().and_then(|entries| {
         entries
             .flatten()
@@ -1015,6 +1028,21 @@ fn claude_tasks(pane: &dyn Pane) -> Vec<AgentTask> {
     let Some(session) = transcript.file_stem().and_then(|stem| stem.to_str()) else {
         return Vec::new();
     };
+    return read_tasks(&home, session);
+}
+
+/// One session's task files, oldest id first, cached until the directory
+/// changes.
+fn read_tasks(home: &std::path::Path, session: &str) -> Vec<AgentTask> {
+    use std::collections::HashMap as Map;
+    use std::sync::Mutex;
+    use std::time::SystemTime;
+
+    lazy_static::lazy_static! {
+        static ref TASK_CACHE: Mutex<Map<std::path::PathBuf, (SystemTime, Vec<AgentTask>)>> =
+            Mutex::new(Map::new());
+    }
+
     let dir = home.join(".claude").join("tasks").join(session);
     let Ok(changed) = std::fs::metadata(&dir).and_then(|meta| meta.modified()) else {
         return Vec::new();
