@@ -318,6 +318,19 @@ for path in glob.glob(home + '/.claude/sessions/*.json'):
     entry['name'] = record.get('name') or entry['name']
     entry['cwd'] = record.get('cwd') or entry['cwd']
     entry['mtime'] = max(entry['mtime'], int(os.path.getmtime(path)))
+for path in glob.glob(home + '/.claude/jobs/*/state.json'):
+    try:
+        record = json.load(open(path))
+    except Exception:
+        continue
+    sid = record.get('sessionId') or ''
+    if not sid or sid not in found:
+        continue
+    state = record.get('state') or ''
+    if state:
+        found[sid]['status'] = state
+    found[sid]['name'] = record.get('name') or found[sid]['name']
+    found[sid]['mtime'] = max(found[sid]['mtime'], int(os.path.getmtime(path)))
 print(json.dumps(list(found.values())))
 "#;
 
