@@ -84,8 +84,6 @@ pub(crate) struct AgentPaneStatus {
     pub worktree: Option<worktree::Worktree>,
     /// What the program said about itself with OSC 7501, when it did.
     pub report: Option<ProgramReport>,
-    /// The agent's own task list, as its host keeps it on disk.
-    pub tasks: Vec<thinkterm_proto::agent::AgentTask>,
     /// Unix seconds when `state` last changed, on the detecting host's
     /// clock (approximate across hosts).
     pub since_unix: u64,
@@ -257,7 +255,6 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
                 machine,
                 worktree,
                 report: status.report,
-                tasks: status.tasks,
                 since_unix: status.since_unix,
             })
         })

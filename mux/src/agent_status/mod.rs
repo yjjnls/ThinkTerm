@@ -31,7 +31,7 @@ mod proc_match;
 mod manifest_tests;
 mod windows_select;
 
-use crate::pane::{CachePolicy, Pane, PaneId};
+use crate::pane::{Pane, PaneId};
 use crate::{Mux, MuxNotification};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, HashSet};
@@ -41,7 +41,6 @@ use thinkterm_proto::{
     AgentEvidence, AgentState, AgentStatus, ProgramBlockedKind, ProgramReport, ProgramReportChild,
     ProgramReportState,
 };
-use thinkterm_proto::agent::AgentTask;
 use wezterm_term::program_status::{ProgramState, ProgramStatusRecord};
 
 /// Minimum interval between screen reads for one pane even while output
@@ -939,13 +938,6 @@ fn evaluate_pane(pane: &dyn Pane) -> bool {
         since_unix: record.since_unix,
         ended: record.ended,
         report: program_report(report.as_ref(), &children),
-        // Claude Code keeps one JSON per task under ~/.claude/tasks/<session>;
-        // its own list is the only place completed steps survive.
-        tasks: if record.agent_id == "claude" {
-            claude_tasks(pane)
-        } else {
-            Vec::new()
-        },
     };
     if record.published.as_ref() == Some(&status) {
         false
@@ -953,98 +945,6 @@ fn evaluate_pane(pane: &dyn Pane) -> bool {
         record.published = Some(status);
         true
     }
-}
-
-/// Claude Code's own task list for the session running in `pane`.
-///
-/// The session is the newest transcript under the project directory for the
-/// pane's working directory, and the list lives beside it in
-/// `~/.claude/tasks/<session>/<n>.json`. Read once per change of that
-/// directory's mtime: the status pass runs far more often than the list
-/// changes.
-fn claude_tasks(pane: &dyn Pane) -> Vec<AgentTask> {
-    use std::collections::HashMap as Map;
-    use std::sync::Mutex;
-    use std::time::SystemTime;
-
-    lazy_static::lazy_static! {
-        static ref TASK_CACHE: Mutex<Map<std::path::PathBuf, (SystemTime, Vec<AgentTask>)>> =
-            Mutex::new(Map::new());
-    }
-
-    let Some(home) = std::env::home_dir() else {
-        return Vec::new();
-    };
-    let Some(url) = pane.get_current_working_dir(CachePolicy::AllowStale) else {
-        return Vec::new();
-    };
-    let Ok(cwd) = url.to_file_path() else {
-        return Vec::new();
-    };
-    let encoded = cwd.to_string_lossy().replace('/', "-");
-    let projects = home.join(".claude").join("projects").join(encoded);
-
-    let newest = std::fs::read_dir(&projects).ok().and_then(|entries| {
-        entries
-            .flatten()
-            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
-            .filter_map(|entry| {
-                let changed = entry.metadata().ok()?.modified().ok()?;
-                Some((changed, entry.path()))
-            })
-            .max_by_key(|(changed, _)| *changed)
-    });
-    let Some((_, transcript)) = newest else {
-        return Vec::new();
-    };
-    let Some(session) = transcript.file_stem().and_then(|stem| stem.to_str()) else {
-        return Vec::new();
-    };
-    let dir = home.join(".claude").join("tasks").join(session);
-    let Ok(changed) = std::fs::metadata(&dir).and_then(|meta| meta.modified()) else {
-        return Vec::new();
-    };
-    if let Ok(cache) = TASK_CACHE.lock() {
-        if let Some((then, tasks)) = cache.get(&dir) {
-            if *then == changed {
-                return tasks.clone();
-            }
-        }
-    }
-
-    let mut tasks: Vec<(u64, AgentTask)> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
-                continue;
-            }
-            let id = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .and_then(|stem| stem.parse::<u64>().ok())
-                .unwrap_or(0);
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-                continue;
-            };
-            tasks.push((
-                id,
-                AgentTask {
-                    subject: value["subject"].as_str().unwrap_or_default().to_string(),
-                    status: value["status"].as_str().unwrap_or_default().to_string(),
-                },
-            ));
-        }
-    }
-    tasks.sort_by_key(|(id, _)| *id);
-    let tasks: Vec<AgentTask> = tasks.into_iter().map(|(_, task)| task).collect();
-    if let Ok(mut cache) = TASK_CACHE.lock() {
-        cache.insert(dir, (changed, tasks.clone()));
-    }
-    tasks
 }
 
 /// The agent id an OSC 7501 `app` stands for: the id ThinkTerm already
