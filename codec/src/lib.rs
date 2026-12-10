@@ -905,7 +905,7 @@ macro_rules! pdu {
 /// 89: A plugin's page in a pane's place (SpawnPage, SpawnPageResponse,
 ///     ListPanesResponse::pane_pages), and what its plugin changes of it
 ///     (ChangePage, PageChanged).
-pub const CODEC_VERSION: usize = 89;
+pub const CODEC_VERSION: usize = 90;
 
 // Defines the Pdu enum.
 // Each struct has an explicit identifying number.

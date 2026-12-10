@@ -45,6 +45,8 @@ const AGENT_ROW_GAP: usize = 10;
 const AGENT_ROW_EXTRA_INSET: usize = 6;
 /// Sub-task lines a row shows before it says how many more there are.
 const AGENT_SUBTASKS_SHOWN: usize = 5;
+/// How many of the agent's own tasks the panel lists before counting the rest.
+const AGENT_TODOS_SHOWN: usize = 8;
 
 impl TermWindow {
     /// The strip above the list: one row holding the status line and the
@@ -1051,6 +1053,62 @@ impl TermWindow {
                     text_right.saturating_sub(list_x),
                     muted_fg,
                 )?;
+            }
+            // The "more" line above was painted without advancing, since
+            // nothing followed it before.
+            if layout.more_subtasks > 0 {
+                line_y += cell_height + line_gap;
+            }
+            // The agent's own task list. Claude keeps it on disk, so this
+            // is the one place completed steps still show.
+            if layout.todo_count > 0 && visible(line_y, cell_height) {
+                let line = format!("待办 {}", layout.todo_count);
+                self.paint_agent_text(
+                    layers,
+                    ui_font,
+                    ui_metrics,
+                    &line,
+                    text_x,
+                    line_y,
+                    text_right.saturating_sub(text_x),
+                    muted_fg,
+                )?;
+                line_y += cell_height + line_gap;
+            }
+            for task in agent.tasks.iter().take(layout.todos) {
+                if visible(line_y, cell_height) {
+                    let (glyph, color) = match task.status.as_str() {
+                        "completed" => ("✓", muted_fg),
+                        "in_progress" => ("●", chrome.accent),
+                        _ => ("○", muted_fg),
+                    };
+                    let line = format!("{glyph} {}", task.subject);
+                    self.paint_agent_text(
+                        layers,
+                        ui_font,
+                        ui_metrics,
+                        &line,
+                        text_x + sub_text_gap,
+                        line_y,
+                        text_right.saturating_sub(text_x + sub_text_gap),
+                        color,
+                    )?;
+                }
+                line_y += cell_height + line_gap;
+            }
+            if layout.more_todos > 0 && visible(line_y, cell_height) {
+                let line = format!("还有 {} 项", layout.more_todos);
+                self.paint_agent_text(
+                    layers,
+                    ui_font,
+                    ui_metrics,
+                    &line,
+                    list_x,
+                    line_y,
+                    text_right.saturating_sub(list_x),
+                    muted_fg,
+                )?;
+                line_y += cell_height + line_gap;
             }
         }
 
@@ -2163,6 +2221,10 @@ struct AgentRowLayout {
     /// more there are.
     subtasks: usize,
     more_subtasks: usize,
+    /// The agent's own task list, shown under the sub-tasks.
+    todo_count: usize,
+    todos: usize,
+    more_todos: usize,
 }
 
 impl AgentRowLayout {
@@ -2185,6 +2247,9 @@ impl AgentRowLayout {
                 subtask_count: 0,
                 subtasks: 0,
                 more_subtasks: 0,
+                todo_count: 0,
+                todos: 0,
+                more_todos: 0,
             };
         };
         let message = (show.description && report.msg.is_some())
@@ -2198,10 +2263,15 @@ impl AgentRowLayout {
         let listed = if open { subtask_count } else { 0 };
         let subtasks = listed.min(AGENT_SUBTASKS_SHOWN);
         let more_subtasks = listed - subtasks;
+        let todo_count = if show.subtasks { agent.tasks.len() } else { 0 };
+        let listed_todos = if open { todo_count } else { 0 };
+        let todos = listed_todos.min(AGENT_TODOS_SHOWN);
+        let more_todos = listed_todos - todos;
         let height = base_height
             + if message { line } else { 0 }
             + if progress.is_some() { bar } else { 0 }
-            + (usize::from(subtask_count > 0) + subtasks + usize::from(more_subtasks > 0)) * line;
+            + (usize::from(subtask_count > 0) + subtasks + usize::from(more_subtasks > 0)) * line
+            + (usize::from(todo_count > 0) + todos + usize::from(more_todos > 0)) * line;
         Self {
             height,
             message,
@@ -2210,6 +2280,9 @@ impl AgentRowLayout {
             subtask_count,
             subtasks,
             more_subtasks,
+            todo_count,
+            todos,
+            more_todos,
         }
     }
 }
