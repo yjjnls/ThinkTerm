@@ -273,7 +273,27 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
         .host
         .clone()
         .unwrap_or_default();
+    let shown: Vec<String> = panes.iter().map(|pane| pane.title.trim().to_string()).collect();
     for (index, session) in pinned::sessions().iter().enumerate() {
+        // A pane showing this conversation already has its own row.
+        if shown.iter().any(|title| title == session.name.trim()) {
+            continue;
+        }
+        let working = session
+            .tasks
+            .iter()
+            .filter(|task| task.status == "in_progress")
+            .count();
+        let done = session
+            .tasks
+            .iter()
+            .filter(|task| task.status == "completed")
+            .count();
+        let place = if session.tasks.is_empty() {
+            session.cwd.clone()
+        } else {
+            format!("{working} 进行中 · {done} 完成")
+        };
         let state = match session.status.as_str() {
             "working" => AgentState::Working,
             "blocked" => AgentState::Blocked,
@@ -290,13 +310,13 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
             session_id: Some(session.session_id.clone()),
             title: session.name.clone(),
             window_id: None,
-            place: session.cwd.clone(),
+            place,
             workspace: String::new(),
             thread_id: None,
             machine: pinned_host.clone(),
             worktree: None,
             report: None,
-            tasks: Vec::new(),
+            tasks: session.tasks.clone(),
             since_unix: session.updated_ms / 1000,
         });
     }
