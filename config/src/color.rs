@@ -989,3 +989,15 @@ brights = [ "#8ca6a6" ,"#e5164a" ,"#00b368" ,"#b3694d" ,"#0094f0" ,"#ff5792" ,"#
         Some(&RgbColor::new_8bpc(0xfb, 0xda, 0xda).into())
     );
 }
+
+/// Claude conversations the agents panel keeps in view, by the host they
+/// run on and the names their sessions carry.
+#[derive(Default, Debug, Clone, PartialEq, FromDynamic, ToDynamic)]
+pub struct PinnedClaudeSessions {
+    /// The machine they run on, as `ssh` names it; empty for this one.
+    #[dynamic(default)]
+    pub host: Option<String>,
+    /// The names in `~/.claude/sessions/<pid>.json`.
+    #[dynamic(default)]
+    pub names: Vec<String>,
+}

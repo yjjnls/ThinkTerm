@@ -1,7 +1,8 @@
 use crate::background::{BackgroundLayer, Gradient};
 use crate::bell::{AudibleBell, EasingFunction, VisualBell};
 use crate::color::{
-    ColorSchemeFile, HsbTransform, Palette, SrgbaTuple, TabBarStyle, UiColors, WindowFrameConfig,
+    ColorSchemeFile, HsbTransform, Palette, PinnedClaudeSessions, SrgbaTuple, TabBarStyle, UiColors,
+    WindowFrameConfig,
 };
 use crate::daemon::DaemonOptions;
 use crate::web::WebServer;
@@ -154,6 +155,11 @@ pub struct Config {
     /// the terminal's palette. Each field overrides one slot and the rest are
     /// left as they were.
     pub ui_colors: Option<UiColors>,
+
+    /// Claude conversations the agents panel keeps in view even without a
+    /// pane: the host they run on (as `ssh` names it) and their names.
+    #[dynamic(default)]
+    pub pinned_claude_sessions: PinnedClaudeSessions,
 
     #[dynamic(default)]
     pub switch_to_last_active_tab_when_closing_tab: bool,

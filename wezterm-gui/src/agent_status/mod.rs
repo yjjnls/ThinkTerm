@@ -12,6 +12,8 @@
 //! double detection structurally impossible — a pane's status has exactly
 //! one producer, the mux that owns it. Do not widen this surface.
 
+pub(crate) mod pinned;
+
 pub(crate) use thinkterm_proto::{
     AgentEvidence, AgentState, ProgramBlockedKind, ProgramReport, ProgramReportState,
 };
@@ -264,6 +266,40 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
             })
         })
         .collect();
+    let mut panes = panes;
+    // Pinned conversations without a pane, so the panel keeps them in view.
+    let pinned_host = config::configuration()
+        .pinned_claude_sessions
+        .host
+        .clone()
+        .unwrap_or_default();
+    for (index, session) in pinned::sessions().iter().enumerate() {
+        let state = match session.status.as_str() {
+            "working" => AgentState::Working,
+            "blocked" => AgentState::Blocked,
+            "error" => AgentState::Error,
+            _ => AgentState::Idle,
+        };
+        panes.push(AgentPaneStatus {
+            // A pane id no pane can have: the row is a kept conversation,
+            // not a place to switch to.
+            pane_id: usize::MAX - index,
+            agent_id: "claude".to_string(),
+            state,
+            evidence: AgentEvidence::Fallback,
+            session_id: Some(session.session_id.clone()),
+            title: session.name.clone(),
+            window_id: None,
+            place: session.cwd.clone(),
+            workspace: String::new(),
+            thread_id: None,
+            machine: pinned_host.clone(),
+            worktree: None,
+            report: None,
+            tasks: Vec::new(),
+            since_unix: session.updated_ms / 1000,
+        });
+    }
     let panes = std::sync::Arc::new(panes);
     if let Ok(mut slot) = AGENT_PANES_CACHE.lock() {
         *slot = Some((Instant::now(), std::sync::Arc::clone(&panes)));
