@@ -2264,7 +2264,9 @@ impl AgentRowLayout {
         let subtasks = listed.min(AGENT_SUBTASKS_SHOWN);
         let more_subtasks = listed - subtasks;
         let todo_count = if show.subtasks { agent.tasks.len() } else { 0 };
-        let listed_todos = if open { todo_count } else { 0 };
+        // The agent's own list is short and the reason the section exists:
+        // it shows without folding.
+        let listed_todos = todo_count;
         let todos = listed_todos.min(AGENT_TODOS_SHOWN);
         let more_todos = listed_todos - todos;
         let height = base_height

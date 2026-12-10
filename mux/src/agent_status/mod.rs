@@ -941,7 +941,7 @@ fn evaluate_pane(pane: &dyn Pane) -> bool {
         report: program_report(report.as_ref(), &children),
         // Claude Code keeps one JSON per task under ~/.claude/tasks/<session>;
         // its own list is the only place completed steps survive.
-        tasks: if record.agent_id == "claude" {
+        tasks: if record.agent_id.contains("claude") {
             claude_tasks(pane)
         } else {
             Vec::new()
@@ -978,11 +978,26 @@ fn claude_tasks(pane: &dyn Pane) -> Vec<AgentTask> {
     let Some(url) = pane.get_current_working_dir(CachePolicy::AllowStale) else {
         return Vec::new();
     };
-    let Ok(cwd) = url.to_file_path() else {
-        return Vec::new();
+    // A pane on a remote host reports file://<hostname>/path, which
+    // `to_file_path` refuses on Unix; the path itself is what matters.
+    let cwd = match url.to_file_path() {
+        Ok(path) => path,
+        Err(_) => std::path::PathBuf::from(url.path()),
     };
-    let encoded = cwd.to_string_lossy().replace('/', "-");
-    let projects = home.join(".claude").join("projects").join(encoded);
+    let mut encoded = cwd.to_string_lossy().replace('/', "-").to_string();
+    let mut projects = home.join(".claude").join("projects").join(&encoded);
+    // A symlinked working directory (/tmp on macOS) is recorded by the
+    // agent under its real path: try that encoding too.
+    if !projects.is_dir() {
+        if let Ok(real) = std::fs::canonicalize(&cwd) {
+            let real = real.to_string_lossy().replace('/', "-").to_string();
+            let candidate = home.join(".claude").join("projects").join(&real);
+            if candidate.is_dir() {
+                encoded = real;
+                projects = candidate;
+            }
+        }
+    }
 
     let newest = std::fs::read_dir(&projects).ok().and_then(|entries| {
         entries
