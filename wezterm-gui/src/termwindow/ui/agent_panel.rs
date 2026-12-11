@@ -768,23 +768,6 @@ impl TermWindow {
                 }
                 line_y += cell_height + line_gap;
             }
-            // What it says it is doing, under where it runs.
-            if let Some(goal) = agent.goal.as_deref() {
-                if visible(line_y, cell_height) {
-                    let line = format!("→ {goal}");
-                    self.paint_agent_text(
-                        layers,
-                        ui_font,
-                        ui_metrics,
-                        &line,
-                        text_x + self.ui_px(SIDEBAR_ICON_GAP),
-                        line_y,
-                        text_right.saturating_sub(text_x),
-                        muted_fg,
-                    )?;
-                }
-                line_y += cell_height + line_gap;
-            }
             // The thread's human name, resolved once per snapshot -- never the
             // internal workspace id, and never a per-frame store walk.
             let place_line = if has_state_icon
@@ -2388,8 +2371,6 @@ struct AgentRowLayout {
     todo_count: usize,
     todos: usize,
     more_todos: usize,
-    /// What the conversation says it is doing, on a line of its own.
-    goal_line: bool,
 }
 
 impl AgentRowLayout {
@@ -2403,8 +2384,7 @@ impl AgentRowLayout {
         bar: usize,
     ) -> Self {
         let worktree = agent.worktree.is_some();
-        let base_height =
-            base_height + if worktree { line } else { 0 } + if agent.goal.is_some() { line } else { 0 };
+        let base_height = base_height + if worktree { line } else { 0 };
         // The task list is read from the agent's own files, not from its
         // OSC report: it shows whether or not a report has arrived.
         let todo_count = if show.subtasks { agent.tasks.len() } else { 0 };
@@ -2424,7 +2404,6 @@ impl AgentRowLayout {
                 todo_count,
                 todos,
                 more_todos,
-                goal_line: agent.goal.is_some(),
             };
         };
         let message = (show.description && report.msg.is_some())
@@ -2454,7 +2433,6 @@ impl AgentRowLayout {
             todo_count,
             todos,
             more_todos,
-            goal_line: agent.goal.is_some(),
         }
     }
 }

@@ -92,8 +92,6 @@ pub(crate) struct AgentPaneStatus {
     pub report: Option<ProgramReport>,
     /// The agent's own task list, as its host keeps it on disk.
     pub tasks: Vec<thinkterm_proto::agent::AgentTask>,
-    /// What the conversation says it is doing right now, when it says.
-    pub goal: Option<String>,
     /// Unix seconds when `state` last changed, on the detecting host's
     /// clock (approximate across hosts).
     pub since_unix: u64,
@@ -266,7 +264,6 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
                 worktree,
                 report: status.report,
                 tasks: status.tasks,
-                goal: None,
                 since_unix: status.since_unix,
             })
         })
@@ -343,11 +340,6 @@ pub(crate) fn agent_panes() -> std::sync::Arc<Vec<AgentPaneStatus>> {
             worktree: None,
             report: None,
             tasks: session.tasks.clone(),
-            goal: if session.detail.trim().is_empty() {
-                None
-            } else {
-                Some(session.detail.clone())
-            },
             since_unix: session.updated_ms / 1000,
         });
     }
