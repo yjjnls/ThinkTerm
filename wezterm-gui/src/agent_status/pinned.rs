@@ -22,6 +22,8 @@ pub(crate) struct CatalogEntry {
     /// Milliseconds since the epoch.
     pub updated_ms: u64,
     pub tasks: usize,
+    /// What the conversation says it is doing right now.
+    pub detail: String,
 }
 
 /// One pinned conversation with its task list loaded.
@@ -33,6 +35,8 @@ pub(crate) struct PinnedSession {
     pub session_id: String,
     pub cwd: String,
     pub tasks: Vec<thinkterm_proto::agent::AgentTask>,
+    /// What the conversation says it is doing right now.
+    pub detail: String,
 }
 
 lazy_static::lazy_static! {
@@ -212,6 +216,7 @@ fn fetch() -> Vec<PinnedSession> {
                 session_id: id.clone(),
                 cwd: entry.map(|entry| entry.cwd.clone()).unwrap_or_default(),
                 tasks: tasks.remove(id).unwrap_or_default(),
+                detail: entry.map(|entry| entry.detail.clone()).unwrap_or_default(),
             }
         })
         .collect()
@@ -243,6 +248,7 @@ fn scan() -> Vec<CatalogEntry> {
             name: item["name"].as_str().unwrap_or_default().to_string(),
             status: item["status"].as_str().unwrap_or_default().to_string(),
             cwd: item["cwd"].as_str().unwrap_or_default().to_string(),
+            detail: item["detail"].as_str().unwrap_or_default().to_string(),
             updated_ms: item["mtime"].as_u64().unwrap_or(0) * 1000,
             tasks: item["tasks"].as_u64().unwrap_or(0) as usize,
         };
@@ -302,7 +308,7 @@ for path in glob.glob(home + '/.claude/projects/*/*.jsonl'):
     name = re.sub(r"\s*[^\w\s]+$", "", name).strip()
     tasks = len(glob.glob(home + '/.claude/tasks/' + sid + '/*.json'))
     found[sid] = {'id': sid, 'name': name, 'status': '', 'cwd': '',
-                  'tasks': tasks, 'mtime': int(os.path.getmtime(path))}
+                  'tasks': tasks, 'mtime': int(os.path.getmtime(path)), 'detail': ''}
 for path in glob.glob(home + '/.claude/sessions/*.json'):
     try:
         record = json.load(open(path))
@@ -312,7 +318,7 @@ for path in glob.glob(home + '/.claude/sessions/*.json'):
     if not sid:
         continue
     entry = found.setdefault(sid, {'id': sid, 'name': '', 'status': '', 'cwd': '',
-                                   'tasks': 0, 'mtime': 0})
+                                   'tasks': 0, 'mtime': 0, 'detail': ''})
     if record.get('kind') != 'shell':
         entry['status'] = record.get('status') or entry['status']
     entry['name'] = record.get('name') or entry['name']
@@ -329,6 +335,7 @@ for path in glob.glob(home + '/.claude/jobs/*/state.json'):
     state = record.get('state') or ''
     if state:
         found[sid]['status'] = state
+    found[sid]['detail'] = record.get('detail') or found[sid].get('detail') or ''
     found[sid]['name'] = record.get('name') or found[sid]['name']
     found[sid]['mtime'] = max(found[sid]['mtime'], int(os.path.getmtime(path)))
 print(json.dumps(list(found.values())))
